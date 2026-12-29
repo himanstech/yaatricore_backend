@@ -1,0 +1,400 @@
+import { Booking, Event, NotificationLog } from "../models/index.js";
+import {
+  ApiError,
+  calculateBookingPrice,
+  getStateForCity,
+  formatDateLabel,
+  formatDateTimeLabel,
+  generateNumericCode,
+  isValidObjectId,
+} from "../utils/helpers.js";
+
+export async function findBookingByIdentifier(identifier) {
+  if (isValidObjectId(identifier)) {
+    const byObjId = await Booking.findById(identifier);
+    if (byObjId) return byObjId;
+  }
+  return Booking.findOne({ id: identifier });
+}
+
+export async function previewBookingPrice({ eventId, unitPrice, qty = 1, maleCount = 0, femaleCount = 0 }) {
+  let event = null;
+  if (eventId) {
+    event = isValidObjectId(eventId)
+      ? await Event.findById(eventId)
+      : await Event.findOne({ id: eventId });
+    if (!event) throw new ApiError(404, "Event not found.");
+  }
+  return calculateBookingPrice({ unitPrice, qty, maleCount, femaleCount, event });
+}
+
+export async function createBooking(payload, user = null) {
+  const {
+    eventId,
+    pax,
+    qty,
+    maleCount = 0,
+    femaleCount = 0,
+    method = "Razorpay · UPI",
+    paymentId,
+    razorpayOrderId = "",
+    razorpaySignature = "",
+    status,
+  } = payload;
+
+  if (!eventId) throw new ApiError(400, "eventId is required.");
+
+  const event = isValidObjectId(eventId)
+    ? await Event.findById(eventId)
+    : await Event.findOne({ id: eventId });
+  if (!event) throw new ApiError(404, "Event not found.");
+  if (event.status !== "Live") {
+    throw new ApiError(400, `Event is currently "${event.status}" and not open for bookings.`);
+  }
+
+  const totalPax = Math.max(
+    1,
+    Number(pax ?? qty ?? (Number(maleCount) + Number(femaleCount) || 1))
+  );
+
+  // Atomically reserve seats
+  const updatedEvent = await Event.findOneAndUpdate(
+    { _id: event._id, seatsLeft: { $gte: totalPax } },
+    { $inc: { seatsLeft: -totalPax } },
+    { new: true }
+  );
+  if (!updatedEvent) {
+    throw new ApiError(400, `Only ${event.seatsLeft} seat(s) left for this event.`);
+  }
+  if (updatedEvent.seatsLeft === 0) {
+    updatedEvent.status = "Sold Out";
+    await updatedEvent.save();
+  }
+
+  const pricing = calculateBookingPrice({
+    qty: totalPax,
+    maleCount: Number(maleCount || 0),
+    femaleCount: Number(femaleCount || 0),
+    event: updatedEvent,
+  });
+
+  const customerName = payload.customer || payload.name || user?.fullName || "Guest Traveller";
+  const customerEmail = (payload.email || payload.contact?.email || user?.email || "")
+    .trim()
+    .toLowerCase();
+  const customerPhone = (
+    payload.phone || payload.mobile || payload.contact?.mobile || user?.phone || ""
+  ).trim();
+  const state = getStateForCity(
+    updatedEvent.city,
+    payload.state || payload.contact?.state || user?.state
+  );
+
+  if (!customerEmail) {
+    await Event.findByIdAndUpdate(event._id, {
+      $inc: { seatsLeft: totalPax },
+      ...(updatedEvent.status === "Sold Out" ? { $set: { status: "Live" } } : {}),
+    });
+    throw new ApiError(400, "Customer email is required.");
+  }
+
+  let bookingId = generateNumericCode("BKG", 4);
+  while (await Booking.exists({ id: bookingId })) {
+    bookingId = generateNumericCode("BKG", 5);
+  }
+
+  const allowedCreateStatuses = ["Paid", "Confirmed", "Pending"];
+  const bookingStatus = allowedCreateStatuses.includes(status)
+    ? status
+    : paymentId
+      ? "Paid"
+      : "Confirmed";
+
+  const booking = await Booking.create({
+    id: bookingId,
+    event: updatedEvent._id,
+    eventId: updatedEvent.id,
+    eventTitle: updatedEvent.title,
+    city: updatedEvent.city,
+    eventDate: updatedEvent.startDate,
+    user: user?._id || null,
+    customer: customerName,
+    phone: customerPhone,
+    email: customerEmail,
+    state,
+    pax: totalPax,
+    maleCount: Number(maleCount || 0),
+    femaleCount: Number(femaleCount || 0),
+    baseAmount: pricing.baseAmount,
+    platformFee: pricing.platformFee,
+    gstOnFee: pricing.gstOnFee,
+    gstAmount: pricing.gstAmount,
+    roundOff: pricing.roundOff,
+    totalAmount: pricing.totalAmount,
+    paymentId: paymentId || `pay_${Date.now().toString(36).toUpperCase()}`,
+    razorpayOrderId,
+    razorpaySignature,
+    method,
+    status: bookingStatus,
+    date: new Date().toISOString().slice(0, 10),
+    lastEmailSent: formatDateTimeLabel(),
+  });
+
+  await NotificationLog.create({
+    channel: "email",
+    to: customerEmail,
+    from: "noreply@yatracore.in",
+    subject: `Booking Confirmed: ${booking.eventTitle} (${booking.id})`,
+    body: `Hi ${customerName}, your booking ${booking.id} for ${booking.eventTitle} (${totalPax} pax) totaling ₹${booking.totalAmount.toLocaleString("en-IN")} is ${booking.status}.`,
+    context: "booking_confirmation",
+    relatedId: booking.id,
+    status: "Logged",
+  });
+
+  return { booking, pricing, eventTitle: updatedEvent.title, totalPax };
+}
+
+export async function getBookingsForUser(user, tab) {
+  const today = new Date().toISOString().slice(0, 10);
+  const filter = { $or: [{ user: user._id }, { email: user.email }] };
+
+  if (tab === "cancelled") {
+    filter.status = { $in: ["Refunded", "Cancelled", "Cancellation Requested"] };
+  } else if (tab === "past") {
+    filter.eventDate = { $lt: today };
+    filter.status = { $in: ["Paid", "Confirmed"] };
+  } else if (tab === "upcoming") {
+    filter.$and = [
+      { $or: [{ eventDate: { $gte: today } }, { eventDate: "" }] },
+      { status: { $in: ["Paid", "Confirmed", "Pending", "Cancellation Requested"] } },
+    ];
+  }
+
+  return Booking.find(filter).sort({ createdAt: -1 });
+}
+
+export async function getBookingByIdentifier(identifier, { user = null, isAdmin = false } = {}) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+
+  if (!isAdmin) {
+    const isOwner =
+      user && ((booking.user && booking.user.equals(user._id)) || booking.email === user.email);
+    if (!isOwner) throw new ApiError(403, "Not authorized to view this booking.");
+  }
+  return booking;
+}
+
+export async function requestCancellation(bookingId, { reason, note = "", details = "" }, { user = null, isAdmin = false } = {}) {
+  const booking = await findBookingByIdentifier(bookingId);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+
+  if (!isAdmin && user) {
+    const isOwner =
+      (booking.user && booking.user.equals(user._id)) || booking.email === user.email;
+    if (!isOwner) throw new ApiError(403, "Not authorized to modify this booking.");
+  }
+
+  if (["Refunded", "Cancelled"].includes(booking.status)) {
+    throw new ApiError(400, "This booking has already been cancelled/refunded.");
+  }
+
+  const requestId = generateNumericCode("CNL", 5);
+  booking.status = "Cancellation Requested";
+  booking.cancelRequest = {
+    requestId,
+    reason: reason || "Schedule conflict",
+    details: details || note,
+    note: note || details,
+    requestedAt: formatDateLabel(),
+    status: "Pending Review",
+  };
+  await booking.save();
+
+  await NotificationLog.create({
+    channel: "email",
+    to: "admin@yatracore.in",
+    from: "noreply@yatracore.in",
+    subject: `[Cancellation Request] ${requestId} — ${booking.id} (${booking.eventTitle})`,
+    body: `Booking ${booking.id} by ${booking.customer} (${booking.email}) requested cancellation.\nReason: ${booking.cancelRequest.reason}\nDetails: ${booking.cancelRequest.details}`,
+    context: "cancel_request",
+    relatedId: booking.id,
+    status: "Logged",
+  });
+
+  return booking;
+}
+
+export async function withdrawCancellation(identifier, { user = null, isAdmin = false } = {}) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+
+  if (!isAdmin && user) {
+    const isOwner =
+      (booking.user && booking.user.equals(user._id)) || booking.email === user.email;
+    if (!isOwner) throw new ApiError(403, "Not authorized to modify this booking.");
+  }
+
+  booking.status = "Confirmed";
+  booking.cancelRequest = null;
+  await booking.save();
+  return booking;
+}
+
+export async function listBookingsAdmin(query = {}) {
+  const { status, eventId, search, page = 1, limit = 50 } = query;
+  const filter = {};
+
+  if (status && status !== "All") filter.status = status;
+  if (eventId && eventId !== "All") filter.eventId = eventId;
+  if (search && search.trim()) {
+    const q = search.trim();
+    filter.$or = [
+      { id: { $regex: q, $options: "i" } },
+      { paymentId: { $regex: q, $options: "i" } },
+      { customer: { $regex: q, $options: "i" } },
+      { email: { $regex: q, $options: "i" } },
+      { phone: { $regex: q, $options: "i" } },
+      { eventTitle: { $regex: q, $options: "i" } },
+    ];
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+  const skip = (pageNum - 1) * limitNum;
+
+  const [bookings, total, summaryAgg] = await Promise.all([
+    Booking.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+    Booking.countDocuments(filter),
+    Booking.aggregate([
+      {
+        $group: {
+          _id: "$status",
+          count: { $sum: 1 },
+          amount: { $sum: "$totalAmount" },
+          gst: { $sum: "$gstAmount" },
+        },
+      },
+    ]),
+  ]);
+
+  const summary = {
+    totalRevenue: 0,
+    totalGst: 0,
+    paidCount: 0,
+    pendingCount: 0,
+    refundedCount: 0,
+    cancelRequestCount: 0,
+  };
+  summaryAgg.forEach((row) => {
+    if (["Paid", "Confirmed"].includes(row._id)) {
+      summary.totalRevenue += row.amount;
+      summary.totalGst += row.gst;
+      summary.paidCount += row.count;
+    } else if (row._id === "Pending") {
+      summary.pendingCount += row.count;
+    } else if (row._id === "Refunded") {
+      summary.refundedCount += row.count;
+    } else if (row._id === "Cancellation Requested") {
+      summary.cancelRequestCount += row.count;
+    }
+  });
+
+  return { bookings, total, page: pageNum, totalPages: Math.ceil(total / limitNum), summary };
+}
+
+export async function getBookingsForExport({ status, eventId } = {}) {
+  const filter = {};
+  if (status && status !== "All") filter.status = status;
+  if (eventId && eventId !== "All") filter.eventId = eventId;
+  return Booking.find(filter).sort({ createdAt: -1 });
+}
+
+export async function processBookingRefund(identifier, { amount, refundId, note } = {}) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+  if (booking.status === "Refunded") {
+    throw new ApiError(400, "This booking has already been refunded.");
+  }
+
+  const refundAmount = Number(amount ?? booking.totalAmount);
+  booking.status = "Refunded";
+  booking.eventCancelled = true;
+  if (booking.cancelRequest) booking.cancelRequest.status = "Approved & Refunded";
+  booking.refundDetails = {
+    refundId: refundId || `rfnd_${Date.now().toString(36).toUpperCase()}`,
+    amount: refundAmount,
+    refundedAt: new Date(),
+    note: note || "Refund approved by admin",
+  };
+  await booking.save();
+
+  if (booking.event) {
+    const ev = await Event.findByIdAndUpdate(
+      booking.event,
+      { $inc: { seatsLeft: booking.pax } },
+      { new: true }
+    );
+    if (ev && ev.status === "Sold Out" && ev.seatsLeft > 0) {
+      ev.status = "Live";
+      await ev.save();
+    }
+  }
+
+  await NotificationLog.create({
+    channel: "email",
+    to: booking.email,
+    from: "noreply@yatracore.in",
+    subject: `Refund Processed for ${booking.id} (${booking.eventTitle})`,
+    body: `₹${refundAmount.toLocaleString("en-IN")} has been refunded to your original payment method. Refund ID: ${booking.refundDetails.refundId}.`,
+    context: "refund",
+    relatedId: booking.id,
+    status: "Logged",
+  });
+
+  return { booking, refundAmount };
+}
+
+export async function updateBookingStatus(identifier, status) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+  booking.status = status;
+  await booking.save();
+  return booking;
+}
+
+export async function bulkMessageBookings({ bookingIds, channel = "email", subject = "", message = "" }) {
+  const stamp = formatDateTimeLabel();
+  const field = channel === "whatsapp" ? "lastWhatsappSent" : "lastEmailSent";
+
+  const targets = await Booking.find({ id: { $in: bookingIds } });
+  await Booking.updateMany({ id: { $in: bookingIds } }, { $set: { [field]: stamp } });
+
+  if (targets.length) {
+    await NotificationLog.insertMany(
+      targets.map((b) => ({
+        channel,
+        to: channel === "whatsapp" ? b.phone : b.email,
+        from: "noreply@yatracore.in",
+        subject: subject || `Update for ${b.eventTitle} (${b.id})`,
+        body: message || `Reminder sent to ${b.customer} at ${stamp}.`,
+        context: "booking_reminder",
+        relatedId: b.id,
+        status: "Logged",
+      }))
+    );
+  }
+
+  return { sentAt: stamp, count: targets.length };
+}
+
+export async function deleteBooking(identifier) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+
+  if (booking.event && !["Refunded", "Cancelled"].includes(booking.status)) {
+    await Event.findByIdAndUpdate(booking.event, { $inc: { seatsLeft: booking.pax } });
+  }
+  await booking.deleteOne();
+  return booking;
+}

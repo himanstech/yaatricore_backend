@@ -1,0 +1,237 @@
+import { Event } from "../models/index.js";
+import { EVENT_STATUSES } from "../config/constants.js";
+import { ApiError, slugify, getStateForCity, isValidObjectId } from "../utils/helpers.js";
+import { deleteFromCloudinary } from "../utils/cloudinary.js";
+
+function normalizeGallery(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item) => {
+      if (typeof item === "string") return { url: item, publicId: "", caption: "" };
+      if (item && item.url) {
+        return {
+          url: item.url,
+          publicId: item.publicId || "",
+          caption: item.caption || "",
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+export async function findEventByIdentifier(identifier) {
+  if (isValidObjectId(identifier)) {
+    const byObjId = await Event.findById(identifier);
+    if (byObjId) return byObjId;
+  }
+  return Event.findOne({ $or: [{ id: identifier }, { slug: identifier }] });
+}
+
+export async function listEvents(query = {}, { isAdmin = false } = {}) {
+  const {
+    category,
+    subcategory,
+    city,
+    status,
+    search,
+    featured,
+    strictCity,
+    page = 1,
+    limit = 50,
+    sort = "sortOrder",
+  } = query;
+
+  const filter = {};
+  if (isAdmin) {
+    if (status && status !== "All") filter.status = status;
+  } else {
+    filter.status =
+      status && ["Live", "Sold Out"].includes(status) ? status : { $in: ["Live", "Sold Out"] };
+  }
+
+  if (category && category !== "All") filter.category = category;
+  if (subcategory && subcategory !== "All") filter.subcategory = subcategory;
+  if (featured === "true") filter.featured = true;
+
+  if (city && city !== "All") {
+    if (strictCity === "true" || isAdmin) {
+      filter.city = { $regex: city, $options: "i" };
+    } else {
+      filter.$or = [
+        { category: "Group Trips" },
+        { city: { $regex: city, $options: "i" } },
+      ];
+    }
+  }
+
+  if (search && search.trim()) {
+    const q = search.trim();
+    const searchCond = {
+      $or: [
+        { title: { $regex: q, $options: "i" } },
+        { description: { $regex: q, $options: "i" } },
+        { city: { $regex: q, $options: "i" } },
+        { venue: { $regex: q, $options: "i" } },
+        { subcategory: { $regex: q, $options: "i" } },
+        { category: { $regex: q, $options: "i" } },
+        { id: { $regex: q, $options: "i" } },
+      ],
+    };
+    if (filter.$or) {
+      filter.$and = [{ $or: filter.$or }, searchCond];
+      delete filter.$or;
+    } else {
+      Object.assign(filter, searchCond);
+    }
+  }
+
+  const sortMap = {
+    newest: { createdAt: -1 },
+    price_asc: { price: 1 },
+    price_desc: { price: -1 },
+    date_asc: { startDate: 1 },
+    date_desc: { startDate: -1 },
+    sortOrder: { sortOrder: 1, startDate: 1, createdAt: -1 },
+  };
+  const sortObj = sortMap[sort] || sortMap.sortOrder;
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const skip = (pageNum - 1) * limitNum;
+
+  const [events, total] = await Promise.all([
+    Event.find(filter).sort(sortObj).skip(skip).limit(limitNum),
+    Event.countDocuments(filter),
+  ]);
+
+  return { events, total, page: pageNum, totalPages: Math.ceil(total / limitNum) };
+}
+
+export async function getEventByIdentifier(identifier, { isAdmin = false } = {}) {
+  const event = await findEventByIdentifier(identifier);
+  if (!event) throw new ApiError(404, "Event not found.");
+  if (!isAdmin && !["Live", "Sold Out"].includes(event.status)) {
+    throw new ApiError(404, "Event not found.");
+  }
+  return event;
+}
+
+export async function createEvent(payload, adminId = null) {
+  const customId = payload.id || `evt-${Date.now()}`;
+  const baseSlug = slugify(payload.slug || payload.title) || customId;
+  let slug = baseSlug;
+  if (await Event.exists({ slug })) {
+    slug = `${baseSlug}-${Date.now().toString(36)}`;
+  }
+
+  const capacity = Number(payload.capacity ?? payload.seatsLeft ?? 20);
+  const coverImage = payload.coverImage ?? payload.image ?? "";
+
+  return Event.create({
+    id: customId,
+    title: payload.title,
+    slug,
+    description: payload.description || "",
+    category: payload.category,
+    subcategory: payload.subcategory || "",
+    city: payload.city,
+    state: getStateForCity(payload.city, payload.state),
+    venue: payload.venue || "",
+    startDate: payload.startDate || "",
+    endDate: payload.endDate || payload.startDate || "",
+    duration: payload.duration || "",
+    startTime: payload.startTime || "",
+    status: payload.status && EVENT_STATUSES.includes(payload.status) ? payload.status : "Draft",
+    price: Number(payload.price),
+    malePrice: payload.malePrice !== undefined ? Number(payload.malePrice) : Number(payload.price),
+    femalePrice: payload.femalePrice !== undefined ? Number(payload.femalePrice) : Number(payload.price),
+    capacity,
+    seatsLeft: payload.seatsLeft !== undefined ? Number(payload.seatsLeft) : capacity,
+    coverImage,
+    coverImagePublicId: payload.coverImagePublicId || "",
+    galleryImages: normalizeGallery(payload.galleryImages),
+    dayList: Array.isArray(payload.dayList) ? payload.dayList : [],
+    inclusions: Array.isArray(payload.inclusions) ? payload.inclusions : [],
+    exclusions: Array.isArray(payload.exclusions) ? payload.exclusions : [],
+    otherInfo: payload.otherInfo || "",
+    faqs: Array.isArray(payload.faqs) ? payload.faqs : [],
+    seoTitle: payload.seoTitle || payload.title,
+    seoDesc: payload.seoDesc || payload.description || "",
+    policy: payload.policy || "",
+    featured: Boolean(payload.featured),
+    sortOrder: Number(payload.sortOrder || 0),
+    createdBy: adminId,
+  });
+}
+
+export async function updateEvent(identifier, payload) {
+  const event = await findEventByIdentifier(identifier);
+  if (!event) throw new ApiError(404, "Event not found.");
+
+  const scalarFields = [
+    "title", "description", "category", "subcategory", "city", "state", "venue",
+    "startDate", "endDate", "duration", "startTime", "status", "otherInfo",
+    "seoTitle", "seoDesc", "policy",
+  ];
+  scalarFields.forEach((f) => {
+    if (payload[f] !== undefined) event[f] = payload[f];
+  });
+
+  if (payload.slug) event.slug = slugify(payload.slug);
+  if (payload.price !== undefined) event.price = Number(payload.price);
+  if (payload.malePrice !== undefined) event.malePrice = Number(payload.malePrice);
+  if (payload.femalePrice !== undefined) event.femalePrice = Number(payload.femalePrice);
+  if (payload.capacity !== undefined) event.capacity = Number(payload.capacity);
+  if (payload.seatsLeft !== undefined) event.seatsLeft = Number(payload.seatsLeft);
+  if (payload.featured !== undefined) event.featured = Boolean(payload.featured);
+  if (payload.sortOrder !== undefined) event.sortOrder = Number(payload.sortOrder);
+
+  if (payload.coverImage !== undefined || payload.image !== undefined) {
+    const newImg = payload.coverImage ?? payload.image;
+    if (
+      payload.coverImagePublicId &&
+      event.coverImagePublicId &&
+      payload.coverImagePublicId !== event.coverImagePublicId
+    ) {
+      await deleteFromCloudinary(event.coverImagePublicId);
+    }
+    event.coverImage = newImg;
+    if (payload.coverImagePublicId !== undefined) {
+      event.coverImagePublicId = payload.coverImagePublicId;
+    }
+  }
+
+  if (payload.galleryImages !== undefined) event.galleryImages = normalizeGallery(payload.galleryImages);
+  if (payload.dayList !== undefined) event.dayList = Array.isArray(payload.dayList) ? payload.dayList : [];
+  if (payload.inclusions !== undefined) event.inclusions = Array.isArray(payload.inclusions) ? payload.inclusions : [];
+  if (payload.exclusions !== undefined) event.exclusions = Array.isArray(payload.exclusions) ? payload.exclusions : [];
+  if (payload.faqs !== undefined) event.faqs = Array.isArray(payload.faqs) ? payload.faqs : [];
+
+  await event.save();
+  return event;
+}
+
+export async function updateEventStatus(identifier, status) {
+  if (!EVENT_STATUSES.includes(status)) {
+    throw new ApiError(400, `Status must be one of: ${EVENT_STATUSES.join(", ")}`);
+  }
+  const event = await findEventByIdentifier(identifier);
+  if (!event) throw new ApiError(404, "Event not found.");
+  event.status = status;
+  await event.save();
+  return event;
+}
+
+export async function deleteEvent(identifier) {
+  const event = await findEventByIdentifier(identifier);
+  if (!event) throw new ApiError(404, "Event not found.");
+
+  if (event.coverImagePublicId) await deleteFromCloudinary(event.coverImagePublicId);
+  for (const img of event.galleryImages || []) {
+    if (img.publicId) await deleteFromCloudinary(img.publicId);
+  }
+
+  await event.deleteOne();
+  return event;
+}
