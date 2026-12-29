@@ -18,9 +18,6 @@ controllers/             # Thin HTTP request/response handlers
 routes/                  # Express routers
 middleware/              # JWT auth (user/admin), Multer upload, error handling
 utils/                   # Cloudinary stream helpers, JWT, pricing, SEO, CSV helpers
-scripts/
-  initDb.js              # Creates MongoDB database, collections & indexes by code
-  seed.js                # Idempotent seed script for both sites
 ```
 
 ## Quick Start
@@ -33,19 +30,7 @@ scripts/
 2. **Configure environment**
    Copy `.env.example` to `.env` and fill in your MongoDB URI, Cloudinary credentials, and JWT secrets.
 
-3. **Create database, collections & indexes by code**
-   ```bash
-   npm run db:init
-   ```
-
-4. **Seed all initial data**
-   ```bash
-   npm run seed
-   # or reset and re-seed from scratch:
-   npm run seed:reset
-   ```
-
-5. **Run the server**
+3. **Run the server**
    ```bash
    npm run dev    # runs: nodemon index.js
    npm start      # runs: node index.js
