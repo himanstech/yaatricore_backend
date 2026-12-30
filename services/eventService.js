@@ -42,6 +42,26 @@ function normalizeDayList(input) {
     .filter(Boolean);
 }
 
+function normalizeOtherInfoList(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item) => {
+      if (!item) return null;
+      const title = String(item.title || "").trim();
+      const desc = normalizeBulletText(item.desc);
+      if (!title && !desc) return null;
+      return { title, desc };
+    })
+    .filter(Boolean);
+}
+
+function serializeOtherInfoList(list) {
+  return (list || [])
+    .map((item) => [item.title, item.desc].filter(Boolean).join("\n"))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export async function findEventByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
     const byObjId = await Event.findById(identifier);
@@ -214,7 +234,16 @@ export async function createEvent(payload, adminId = null) {
     dayList: normalizeDayList(payload.dayList),
     inclusions: Array.isArray(payload.inclusions) ? payload.inclusions : [],
     exclusions: Array.isArray(payload.exclusions) ? payload.exclusions : [],
-    otherInfo: payload.otherInfo || "",
+    ...(() => {
+      const otherInfoList = normalizeOtherInfoList(payload.otherInfoList);
+      return {
+        otherInfoList,
+        otherInfo:
+          otherInfoList.length > 0
+            ? serializeOtherInfoList(otherInfoList)
+            : normalizeBulletText(payload.otherInfo),
+      };
+    })(),
     faqs: Array.isArray(payload.faqs) ? payload.faqs : [],
     seoTitle: payload.seoTitle || payload.title,
     seoDesc: payload.seoDesc || payload.description || "",
@@ -317,6 +346,16 @@ export async function updateEvent(identifier, payload) {
 
   if (payload.galleryImages !== undefined) event.galleryImages = normalizeGallery(payload.galleryImages);
   if (payload.dayList !== undefined) event.dayList = normalizeDayList(payload.dayList);
+  if (payload.otherInfoList !== undefined) {
+    const list = normalizeOtherInfoList(payload.otherInfoList);
+    event.otherInfoList = list;
+    event.otherInfo =
+      list.length > 0
+        ? serializeOtherInfoList(list)
+        : payload.otherInfo !== undefined
+        ? normalizeBulletText(payload.otherInfo)
+        : "";
+  }
   if (payload.inclusions !== undefined) event.inclusions = Array.isArray(payload.inclusions) ? payload.inclusions : [];
   if (payload.exclusions !== undefined) event.exclusions = Array.isArray(payload.exclusions) ? payload.exclusions : [];
   if (payload.faqs !== undefined) event.faqs = Array.isArray(payload.faqs) ? payload.faqs : [];

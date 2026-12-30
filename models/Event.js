@@ -9,6 +9,14 @@ const itineraryDaySchema = new mongoose.Schema(
   { _id: false }
 );
 
+const otherInfoItemSchema = new mongoose.Schema(
+  {
+    title: { type: String, default: "", trim: true },
+    desc: { type: String, default: "", trim: true },
+  },
+  { _id: false }
+);
+
 const eventFaqSchema = new mongoose.Schema(
   {
     q: { type: String, required: true, trim: true },
@@ -70,6 +78,7 @@ const eventSchema = new mongoose.Schema(
     inclusions: { type: [String], default: [] },
     exclusions: { type: [String], default: [] },
     otherInfo: { type: String, default: "" },
+    otherInfoList: { type: [otherInfoItemSchema], default: [] },
     faqs: { type: [eventFaqSchema], default: [] },
     seoTitle: { type: String, default: "" },
     seoDesc: { type: String, default: "" },
