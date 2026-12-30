@@ -205,7 +205,7 @@ async function assertFeaturedLimit(category, city = "", excludeObjectId = null) 
 export async function createEvent(payload, adminId = null) {
   const isFeatured = Boolean(payload.featured);
   if (isFeatured) {
-    await assertFeaturedLimit(payload.category, payload.departureCity || payload.city || "");
+    await assertFeaturedLimit(payload.category, payload.city || payload.departureCity || "");
   }
   const customId = payload.id || `evt-${Date.now()}`;
   const baseSlug = slugify(payload.slug || payload.title) || customId;
@@ -217,7 +217,8 @@ export async function createEvent(payload, adminId = null) {
   const capacity = Number(payload.capacity ?? payload.seatsLeft ?? 20);
   const coverImage = payload.coverImage ?? payload.image ?? "";
 
-  const city = String(payload.departureCity || payload.city || "").trim();
+  const city = String(payload.city || payload.departureCity || "").trim();
+  const departureCity = String(payload.departureCity || city || "").trim();
   const departureTime = String(payload.departureTime || payload.startTime || "").trim();
   const durationDays = toNullableNum(payload.durationDays);
   const durationNights = toNullableNum(payload.durationNights);
@@ -240,7 +241,7 @@ export async function createEvent(payload, adminId = null) {
     category: payload.category,
     subcategory: payload.subcategory || "",
     city,
-    departureCity: city,
+    departureCity,
     state: getStateForCity(city, payload.state),
     venue: payload.venue || "",
     startDate: payload.startDate || "",
@@ -298,10 +299,10 @@ export async function updateEvent(identifier, payload) {
   });
   if (payload.policy !== undefined) event.policy = normalizeBulletText(payload.policy);
 
-  if (payload.departureCity !== undefined && payload.city === undefined) {
+  if (payload.departureCity !== undefined && payload.city === undefined && !event.city) {
     event.city = String(payload.departureCity).trim();
   }
-  if (payload.city !== undefined && payload.departureCity === undefined) {
+  if (payload.city !== undefined && payload.departureCity === undefined && !event.departureCity) {
     event.departureCity = String(payload.city).trim();
   }
   if (payload.departureTime !== undefined) {
