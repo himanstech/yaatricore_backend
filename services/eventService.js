@@ -20,18 +20,23 @@ function normalizeGallery(input) {
     .filter(Boolean);
 }
 
+function normalizeBulletText(input) {
+  return String(input || "")
+    .split("\n")
+    .map((line) => line.replace(/^\s*[•\-*]\s*$/, "").trimEnd())
+    .filter((line, idx, arr) => line.trim() !== "" || (idx > 0 && idx < arr.length - 1))
+    .join("\n")
+    .trim();
+}
+
 function normalizeDayList(input) {
   if (!Array.isArray(input)) return [];
   return input
     .map((day) => {
       if (!day || !String(day.title || "").trim()) return null;
-      const lines = String(day.desc || "")
-        .split("\n")
-        .map((line) => line.replace(/^\s*[•\-*]\s*$/, "").trimEnd())
-        .filter((line, idx, arr) => line.trim() !== "" || (idx > 0 && idx < arr.length - 1));
       return {
         title: String(day.title).trim(),
-        desc: lines.join("\n").trim(),
+        desc: normalizeBulletText(day.desc),
       };
     })
     .filter(Boolean);
@@ -213,7 +218,7 @@ export async function createEvent(payload, adminId = null) {
     faqs: Array.isArray(payload.faqs) ? payload.faqs : [],
     seoTitle: payload.seoTitle || payload.title,
     seoDesc: payload.seoDesc || payload.description || "",
-    policy: payload.policy || "",
+    policy: normalizeBulletText(payload.policy),
     featured: Boolean(payload.featured),
     sortOrder: Number(payload.sortOrder || 0),
     createdBy: adminId,
@@ -227,11 +232,12 @@ export async function updateEvent(identifier, payload) {
   const scalarFields = [
     "title", "description", "category", "subcategory", "city", "departureCity", "state", "venue",
     "startDate", "endDate", "duration", "startTime", "departureTime", "status", "otherInfo",
-    "seoTitle", "seoDesc", "policy",
+    "seoTitle", "seoDesc",
   ];
   scalarFields.forEach((f) => {
     if (payload[f] !== undefined) event[f] = payload[f];
   });
+  if (payload.policy !== undefined) event.policy = normalizeBulletText(payload.policy);
 
   if (payload.departureCity !== undefined && payload.city === undefined) {
     event.city = String(payload.departureCity).trim();
