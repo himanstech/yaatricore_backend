@@ -20,6 +20,23 @@ function normalizeGallery(input) {
     .filter(Boolean);
 }
 
+function normalizeDayList(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((day) => {
+      if (!day || !String(day.title || "").trim()) return null;
+      const lines = String(day.desc || "")
+        .split("\n")
+        .map((line) => line.replace(/^\s*[•\-*]\s*$/, "").trimEnd())
+        .filter((line, idx, arr) => line.trim() !== "" || (idx > 0 && idx < arr.length - 1));
+      return {
+        title: String(day.title).trim(),
+        desc: lines.join("\n").trim(),
+      };
+    })
+    .filter(Boolean);
+}
+
 export async function findEventByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
     const byObjId = await Event.findById(identifier);
@@ -172,7 +189,7 @@ export async function createEvent(payload, adminId = null) {
     coverImage,
     coverImagePublicId: payload.coverImagePublicId || "",
     galleryImages: normalizeGallery(payload.galleryImages),
-    dayList: Array.isArray(payload.dayList) ? payload.dayList : [],
+    dayList: normalizeDayList(payload.dayList),
     inclusions: Array.isArray(payload.inclusions) ? payload.inclusions : [],
     exclusions: Array.isArray(payload.exclusions) ? payload.exclusions : [],
     otherInfo: payload.otherInfo || "",
@@ -266,7 +283,7 @@ export async function updateEvent(identifier, payload) {
   }
 
   if (payload.galleryImages !== undefined) event.galleryImages = normalizeGallery(payload.galleryImages);
-  if (payload.dayList !== undefined) event.dayList = Array.isArray(payload.dayList) ? payload.dayList : [];
+  if (payload.dayList !== undefined) event.dayList = normalizeDayList(payload.dayList);
   if (payload.inclusions !== undefined) event.inclusions = Array.isArray(payload.inclusions) ? payload.inclusions : [];
   if (payload.exclusions !== undefined) event.exclusions = Array.isArray(payload.exclusions) ? payload.exclusions : [];
   if (payload.faqs !== undefined) event.faqs = Array.isArray(payload.faqs) ? payload.faqs : [];
