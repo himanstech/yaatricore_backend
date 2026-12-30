@@ -32,16 +32,16 @@ app.use(
 );
 
 const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 500,
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || String(15 * 60 * 1000), 10),
+  max: parseInt(process.env.RATE_LIMIT_MAX || "5000", 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: "Too many requests, please try again shortly." },
 });
 
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 40,
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || String(15 * 60 * 1000), 10),
+  max: parseInt(process.env.AUTH_RATE_LIMIT_MAX || "200", 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: "Too many auth attempts, please try again later." },
