@@ -1,4 +1,4 @@
-import { City } from "../models/index.js";
+import { City, Event } from "../models/index.js";
 import * as constants from "../config/constants.js";
 import { ApiError, isValidObjectId } from "../utils/helpers.js";
 
@@ -90,6 +90,19 @@ export async function deleteCity(id) {
     ? await City.findById(id)
     : await City.findOne({ name: { $regex: `^${escapeRegex(id)}$`, $options: "i" } });
   if (!city) throw new ApiError(404, "City not found.");
+
+  const cityRegex = new RegExp(`^${escapeRegex(city.name)}$`, "i");
+  const activeCount = await Event.countDocuments({
+    $or: [{ city: cityRegex }, { departureCity: cityRegex }],
+    status: { $in: ["Live", "Sold Out"] },
+  });
+  if (activeCount > 0) {
+    throw new ApiError(
+      409,
+      `Cannot delete "${city.name}" while ${activeCount} active event${activeCount === 1 ? " is" : "s are"} running. Close or reassign them first.`
+    );
+  }
+
   await city.deleteOne();
   return city;
 }
