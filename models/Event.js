@@ -48,6 +48,8 @@ const eventSchema = new mongoose.Schema(
     duration: { type: String, default: "", trim: true },
     durationDays: { type: Number, default: null, min: 0 },
     durationNights: { type: Number, default: null, min: 0 },
+    durationHours: { type: Number, default: null, min: 0 },
+    durationMinutes: { type: Number, default: null, min: 0, max: 59 },
     startTime: { type: String, default: "", trim: true },
     departureTime: { type: String, default: "", trim: true },
     status: {
@@ -107,15 +109,41 @@ eventSchema.pre("validate", function (next) {
 
   const hasDays = this.durationDays !== null && this.durationDays !== undefined;
   const hasNights = this.durationNights !== null && this.durationNights !== undefined;
+  const hasHours = this.durationHours !== null && this.durationHours !== undefined;
+  const hasMins = this.durationMinutes !== null && this.durationMinutes !== undefined;
   if (hasDays || hasNights) {
     const d = hasDays ? Number(this.durationDays) : 0;
     const n = hasNights ? Number(this.durationNights) : 0;
     this.duration = n > 0 ? `${d}D / ${n}N` : `${d}D`;
+  } else if (hasHours || hasMins) {
+    const h = hasHours ? Math.max(0, Math.floor(Number(this.durationHours) || 0)) : 0;
+    const m = hasMins ? Math.min(59, Math.max(0, Math.floor(Number(this.durationMinutes) || 0))) : 0;
+    this.durationHours = h;
+    this.durationMinutes = m;
+    const parts = [];
+    if (h > 0) parts.push(`${h} ${h === 1 ? "Hour" : "Hours"}`);
+    if (m > 0) parts.push(`${m} ${m === 1 ? "Min" : "Mins"}`);
+    this.duration = parts.join(" ");
   } else if (this.duration) {
-    const match = String(this.duration).match(/^(\d+)\s*D(?:\s*\/\s*(\d+)\s*N)?$/i);
+    const s = String(this.duration).trim();
+    const match = s.match(/^(\d+)\s*D(?:\s*\/\s*(\d+)\s*N)?$/i);
     if (match) {
       this.durationDays = Number(match[1]);
       this.durationNights = match[2] !== undefined ? Number(match[2]) : 0;
+    } else {
+      const decMatch = s.match(/^(\d+\.\d+)\s*(?:hours?|hrs?|h)\b/i);
+      if (decMatch) {
+        const totalMins = Math.round(Number(decMatch[1]) * 60);
+        this.durationHours = Math.floor(totalMins / 60);
+        this.durationMinutes = totalMins % 60;
+      } else {
+        const hMatch = s.match(/(\d+)\s*(?:hours?|hrs?|h)\b/i);
+        const mMatch = s.match(/(\d+)\s*(?:minutes?|mins?|m)\b/i);
+        if (hMatch || mMatch) {
+          this.durationHours = hMatch ? Number(hMatch[1]) : 0;
+          this.durationMinutes = mMatch ? Math.min(59, Number(mMatch[1])) : 0;
+        }
+      }
     }
   }
 

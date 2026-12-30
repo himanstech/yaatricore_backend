@@ -134,6 +134,23 @@ export async function getEventByIdentifier(identifier, { isAdmin = false } = {})
   return event;
 }
 
+function toNullableNum(val, max = null) {
+  if (val === undefined || val === null || val === "") return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return null;
+  const floored = Math.floor(n);
+  return max !== null ? Math.min(max, floored) : floored;
+}
+
+function formatHoursMinutes(hours, minutes) {
+  const h = hours !== null && hours !== undefined ? hours : 0;
+  const m = minutes !== null && minutes !== undefined ? minutes : 0;
+  const parts = [];
+  if (h > 0) parts.push(`${h} ${h === 1 ? "Hour" : "Hours"}`);
+  if (m > 0) parts.push(`${m} ${m === 1 ? "Min" : "Mins"}`);
+  return parts.join(" ");
+}
+
 export async function createEvent(payload, adminId = null) {
   const customId = payload.id || `evt-${Date.now()}`;
   const baseSlug = slugify(payload.slug || payload.title) || customId;
@@ -145,21 +162,19 @@ export async function createEvent(payload, adminId = null) {
   const capacity = Number(payload.capacity ?? payload.seatsLeft ?? 20);
   const coverImage = payload.coverImage ?? payload.image ?? "";
 
-  const toNullableNum = (val) => {
-    if (val === undefined || val === null || val === "") return null;
-    const n = Number(val);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
-  };
-
   const city = String(payload.departureCity || payload.city || "").trim();
   const departureTime = String(payload.departureTime || payload.startTime || "").trim();
   const durationDays = toNullableNum(payload.durationDays);
   const durationNights = toNullableNum(payload.durationNights);
+  const durationHours = toNullableNum(payload.durationHours);
+  const durationMinutes = toNullableNum(payload.durationMinutes, 59);
   const formattedDuration =
     durationDays !== null || durationNights !== null
       ? (durationNights || 0) > 0
         ? `${durationDays || 0}D / ${durationNights || 0}N`
         : `${durationDays || 0}D`
+      : durationHours !== null || durationMinutes !== null
+      ? formatHoursMinutes(durationHours, durationMinutes) || String(payload.duration || "").trim()
       : String(payload.duration || "").trim();
 
   return Event.create({
@@ -178,6 +193,8 @@ export async function createEvent(payload, adminId = null) {
     duration: formattedDuration,
     durationDays,
     durationNights,
+    durationHours,
+    durationMinutes,
     startTime: payload.startTime !== undefined ? String(payload.startTime).trim() : departureTime,
     departureTime,
     status: payload.status && EVENT_STATUSES.includes(payload.status) ? payload.status : "Draft",
@@ -232,24 +249,34 @@ export async function updateEvent(identifier, payload) {
     event.departureTime = String(payload.startTime).trim();
   }
 
-  const toNullableNum = (val) => {
-    if (val === undefined || val === null || val === "") return null;
-    const n = Number(val);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
-  };
   if (payload.durationDays !== undefined) {
     event.durationDays = toNullableNum(payload.durationDays);
   }
   if (payload.durationNights !== undefined) {
     event.durationNights = toNullableNum(payload.durationNights);
   }
-  if (payload.durationDays !== undefined || payload.durationNights !== undefined) {
+  if (payload.durationHours !== undefined) {
+    event.durationHours = toNullableNum(payload.durationHours);
+  }
+  if (payload.durationMinutes !== undefined) {
+    event.durationMinutes = toNullableNum(payload.durationMinutes, 59);
+  }
+  const hasDurationParts =
+    payload.durationDays !== undefined ||
+    payload.durationNights !== undefined ||
+    payload.durationHours !== undefined ||
+    payload.durationMinutes !== undefined;
+  if (hasDurationParts) {
     const hasDays = event.durationDays !== null && event.durationDays !== undefined;
     const hasNights = event.durationNights !== null && event.durationNights !== undefined;
+    const hasHours = event.durationHours !== null && event.durationHours !== undefined;
+    const hasMins = event.durationMinutes !== null && event.durationMinutes !== undefined;
     if (hasDays || hasNights) {
       const d = hasDays ? event.durationDays : 0;
       const n = hasNights ? event.durationNights : 0;
       event.duration = n > 0 ? `${d}D / ${n}N` : `${d}D`;
+    } else if (hasHours || hasMins) {
+      event.duration = formatHoursMinutes(event.durationHours, event.durationMinutes);
     } else if (payload.duration !== undefined) {
       event.duration = String(payload.duration).trim();
     }
@@ -263,7 +290,7 @@ export async function updateEvent(identifier, payload) {
   if (payload.seatsLeft !== undefined) event.seatsLeft = Number(payload.seatsLeft);
   if (payload.featured !== undefined) event.featured = Boolean(payload.featured);
   if (payload.sortOrder !== undefined) event.sortOrder = Number(payload.sortOrder);
-  if (payload.duration !== undefined && payload.durationDays === undefined && payload.durationNights === undefined) {
+  if (payload.duration !== undefined && !hasDurationParts) {
     event.duration = String(payload.duration).trim();
   }
 
