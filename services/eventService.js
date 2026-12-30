@@ -1,5 +1,5 @@
 import { Event } from "../models/index.js";
-import { EVENT_STATUSES } from "../config/constants.js";
+import { EVENT_STATUSES, MAX_FEATURED_PER_CATEGORY } from "../config/constants.js";
 import { ApiError, slugify, getStateForCity, isValidObjectId } from "../utils/helpers.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
 
@@ -176,7 +176,23 @@ function formatHoursMinutes(hours, minutes) {
   return parts.join(" ");
 }
 
+async function assertFeaturedLimit(category, excludeObjectId = null) {
+  const filter = { category, featured: true };
+  if (excludeObjectId) filter._id = { $ne: excludeObjectId };
+  const count = await Event.countDocuments(filter);
+  if (count >= MAX_FEATURED_PER_CATEGORY) {
+    throw new ApiError(
+      400,
+      `Maximum ${MAX_FEATURED_PER_CATEGORY} events can be marked as featured in "${category}". Unfeature one first.`
+    );
+  }
+}
+
 export async function createEvent(payload, adminId = null) {
+  const isFeatured = Boolean(payload.featured);
+  if (isFeatured) {
+    await assertFeaturedLimit(payload.category);
+  }
   const customId = payload.id || `evt-${Date.now()}`;
   const baseSlug = slugify(payload.slug || payload.title) || customId;
   let slug = baseSlug;
@@ -324,6 +340,9 @@ export async function updateEvent(identifier, payload) {
   if (payload.capacity !== undefined) event.capacity = Number(payload.capacity);
   if (payload.seatsLeft !== undefined) event.seatsLeft = Number(payload.seatsLeft);
   if (payload.featured !== undefined) event.featured = Boolean(payload.featured);
+  if (event.featured) {
+    await assertFeaturedLimit(event.category, event._id);
+  }
   if (payload.sortOrder !== undefined) event.sortOrder = Number(payload.sortOrder);
   if (payload.duration !== undefined && !hasDurationParts) {
     event.duration = String(payload.duration).trim();
@@ -371,6 +390,20 @@ export async function updateEventStatus(identifier, status) {
   const event = await findEventByIdentifier(identifier);
   if (!event) throw new ApiError(404, "Event not found.");
   event.status = status;
+  await event.save();
+  return event;
+}
+
+export async function updateEventFeatured(identifier, featured) {
+  if (typeof featured !== "boolean") {
+    throw new ApiError(400, "featured must be a boolean.");
+  }
+  const event = await findEventByIdentifier(identifier);
+  if (!event) throw new ApiError(404, "Event not found.");
+  if (featured && !event.featured) {
+    await assertFeaturedLimit(event.category, event._id);
+  }
+  event.featured = featured;
   await event.save();
   return event;
 }

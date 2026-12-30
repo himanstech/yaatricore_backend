@@ -9,6 +9,7 @@ export const CITY_TO_STATE = {
 };
 
 export const CATEGORIES = ["Group Trips", "Group Experiences", "Things to Do"];
+export const MAX_FEATURED_PER_CATEGORY = 8;
 
 export const SUBCATEGORIES = {
   "Group Trips": [

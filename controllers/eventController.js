@@ -42,6 +42,17 @@ export const changeEventStatus = asyncHandler(async (req, res) => {
   });
 });
 
+export const changeEventFeatured = asyncHandler(async (req, res) => {
+  const event = await eventService.updateEventFeatured(req.params.id, Boolean(req.body.featured));
+  res.json({
+    success: true,
+    message: event.featured
+      ? `"${event.title}" marked as featured.`
+      : `"${event.title}" removed from featured.`,
+    data: event,
+  });
+});
+
 export const deleteEvent = asyncHandler(async (req, res) => {
   const event = await eventService.deleteEvent(req.params.id);
   res.json({ success: true, message: `"${event.title}" was removed.` });
