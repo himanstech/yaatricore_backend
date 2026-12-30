@@ -15,6 +15,7 @@ import {
 import * as constants from "../config/constants.js";
 import { getDbStatus } from "../config/db.js";
 import { verifyCloudinary } from "../config/cloudinary.js";
+import { getActiveCityConfig } from "./cityService.js";
 
 export async function getHealthStatus() {
   const db = getDbStatus();
@@ -23,11 +24,14 @@ export async function getHealthStatus() {
 }
 
 export async function getMetaConfig() {
-  const faqTabs = await FaqTab.find().sort({ order: 1, name: 1 });
+  const [faqTabs, cityCfg] = await Promise.all([
+    FaqTab.find().sort({ order: 1, name: 1 }),
+    getActiveCityConfig(),
+  ]);
   return {
     siteInfo: constants.SITE_INFO,
-    cities: constants.CITIES,
-    cityToState: constants.CITY_TO_STATE,
+    cities: cityCfg.cities,
+    cityToState: cityCfg.cityToState,
     categories: constants.CATEGORIES,
     subcategories: constants.SUBCATEGORIES,
     subcategoryTips: constants.SUBCATEGORY_TIPS,

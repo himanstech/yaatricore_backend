@@ -1,6 +1,7 @@
 export { User } from "./User.js";
 export { Admin } from "./Admin.js";
 export { Event } from "./Event.js";
+export { City } from "./City.js";
 export { Booking } from "./Booking.js";
 export { Blog } from "./Blog.js";
 export { FaqTab } from "./FaqTab.js";

@@ -6,6 +6,7 @@ import { protectAdmin } from "../middleware/auth.js";
 import authRoutes from "./authRoutes.js";
 import adminRoutes from "./adminRoutes.js";
 import eventRoutes from "./eventRoutes.js";
+import cityRoutes from "./cityRoutes.js";
 import bookingRoutes from "./bookingRoutes.js";
 import blogRoutes from "./blogRoutes.js";
 import faqRoutes from "./faqRoutes.js";
@@ -140,6 +141,7 @@ router.get("/docs", (_req, res) => {
 router.use("/auth", authRoutes);
 router.use("/admin", adminRoutes);
 router.use("/events", eventRoutes);
+router.use("/cities", cityRoutes);
 router.use("/bookings", bookingRoutes);
 router.use("/blogs", blogRoutes);
 router.use("/faqs", faqRoutes);
