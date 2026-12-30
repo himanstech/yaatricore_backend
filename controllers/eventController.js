@@ -16,9 +16,9 @@ export const getEvent = asyncHandler(async (req, res) => {
 });
 
 export const createEvent = asyncHandler(async (req, res) => {
-  const { title, category, city, price } = req.body;
-  if (!title || !category || !city || price === undefined) {
-    throw new ApiError(400, "title, category, city, and price are required.");
+  const { title, category, city, departureCity, price } = req.body;
+  if (!title || !category || !(city || departureCity) || price === undefined) {
+    throw new ApiError(400, "title, category, city (or departureCity), and price are required.");
   }
   const event = await eventService.createEvent(req.body, req.admin?._id || null);
   res.status(201).json({

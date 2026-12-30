@@ -40,12 +40,16 @@ const eventSchema = new mongoose.Schema(
     },
     subcategory: { type: String, default: "", trim: true, index: true },
     city: { type: String, required: true, trim: true, index: true },
+    departureCity: { type: String, default: "", trim: true },
     state: { type: String, default: "", trim: true },
     venue: { type: String, default: "", trim: true },
     startDate: { type: String, default: "", index: true },
     endDate: { type: String, default: "" },
     duration: { type: String, default: "", trim: true },
-    startTime: { type: String, default: "" },
+    durationDays: { type: Number, default: null, min: 0 },
+    durationNights: { type: Number, default: null, min: 0 },
+    startTime: { type: String, default: "", trim: true },
+    departureTime: { type: String, default: "", trim: true },
     status: {
       type: String,
       enum: EVENT_STATUSES,
@@ -80,6 +84,8 @@ const eventSchema = new mongoose.Schema(
       versionKey: false,
       transform: (_doc, ret) => {
         ret.image = ret.coverImage || "";
+        ret.departureCity = ret.departureCity || ret.city || "";
+        ret.departureTime = ret.departureTime || ret.startTime || "";
         if (ret.malePrice === null || ret.malePrice === undefined) ret.malePrice = ret.price;
         if (ret.femalePrice === null || ret.femalePrice === undefined) ret.femalePrice = ret.price;
         return ret;
@@ -92,6 +98,27 @@ eventSchema.index({ title: "text", description: "text", city: "text", venue: "te
 eventSchema.index({ status: 1, category: 1, city: 1, startDate: 1 });
 
 eventSchema.pre("validate", function (next) {
+  if (!this.city && this.departureCity) this.city = this.departureCity;
+  if (!this.departureCity && this.city) this.departureCity = this.city;
+  if (this.departureTime && !this.startTime) this.startTime = this.departureTime;
+  if (this.startTime && !this.departureTime && this.category === "Group Trips") {
+    this.departureTime = this.startTime;
+  }
+
+  const hasDays = this.durationDays !== null && this.durationDays !== undefined;
+  const hasNights = this.durationNights !== null && this.durationNights !== undefined;
+  if (hasDays || hasNights) {
+    const d = hasDays ? Number(this.durationDays) : 0;
+    const n = hasNights ? Number(this.durationNights) : 0;
+    this.duration = n > 0 ? `${d}D / ${n}N` : `${d}D`;
+  } else if (this.duration) {
+    const match = String(this.duration).match(/^(\d+)\s*D(?:\s*\/\s*(\d+)\s*N)?$/i);
+    if (match) {
+      this.durationDays = Number(match[1]);
+      this.durationNights = match[2] !== undefined ? Number(match[2]) : 0;
+    }
+  }
+
   if (this.malePrice === null || this.malePrice === undefined) this.malePrice = this.price;
   if (this.femalePrice === null || this.femalePrice === undefined) this.femalePrice = this.price;
   if (!this.endDate && this.startDate) this.endDate = this.startDate;
