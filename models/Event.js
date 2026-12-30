@@ -44,7 +44,7 @@ const eventSchema = new mongoose.Schema(
     venue: { type: String, default: "", trim: true },
     startDate: { type: String, default: "", index: true },
     endDate: { type: String, default: "" },
-    duration: { type: String, default: "" },
+    duration: { type: String, default: "", trim: true },
     startTime: { type: String, default: "" },
     status: {
       type: String,

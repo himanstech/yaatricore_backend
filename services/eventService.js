@@ -140,7 +140,7 @@ export async function createEvent(payload, adminId = null) {
     venue: payload.venue || "",
     startDate: payload.startDate || "",
     endDate: payload.endDate || payload.startDate || "",
-    duration: payload.duration || "",
+    duration: String(payload.duration || "").trim(),
     startTime: payload.startTime || "",
     status: payload.status && EVENT_STATUSES.includes(payload.status) ? payload.status : "Draft",
     price: Number(payload.price),
@@ -186,6 +186,7 @@ export async function updateEvent(identifier, payload) {
   if (payload.seatsLeft !== undefined) event.seatsLeft = Number(payload.seatsLeft);
   if (payload.featured !== undefined) event.featured = Boolean(payload.featured);
   if (payload.sortOrder !== undefined) event.sortOrder = Number(payload.sortOrder);
+  if (payload.duration !== undefined) event.duration = String(payload.duration).trim();
 
   if (payload.coverImage !== undefined || payload.image !== undefined) {
     const newImg = payload.coverImage ?? payload.image;
