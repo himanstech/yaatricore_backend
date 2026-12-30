@@ -176,14 +176,28 @@ function formatHoursMinutes(hours, minutes) {
   return parts.join(" ");
 }
 
-async function assertFeaturedLimit(category, excludeObjectId = null) {
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isLocationScopedCategory(category) {
+  return category === "Group Experiences" || category === "Things to Do";
+}
+
+async function assertFeaturedLimit(category, city = "", excludeObjectId = null) {
   const filter = { category, featured: true };
+  const cleanCity = String(city || "").trim();
+  const cityScoped = isLocationScopedCategory(category) && Boolean(cleanCity);
+  if (cityScoped) {
+    filter.city = { $regex: `^${escapeRegex(cleanCity)}$`, $options: "i" };
+  }
   if (excludeObjectId) filter._id = { $ne: excludeObjectId };
   const count = await Event.countDocuments(filter);
   if (count >= MAX_FEATURED_PER_CATEGORY) {
+    const scopeLabel = cityScoped ? `"${category}" in ${cleanCity}` : `"${category}"`;
     throw new ApiError(
       400,
-      `Maximum ${MAX_FEATURED_PER_CATEGORY} events can be marked as featured in "${category}". Unfeature one first.`
+      `Maximum ${MAX_FEATURED_PER_CATEGORY} events can be marked as featured in ${scopeLabel}. Unfeature one first.`
     );
   }
 }
@@ -191,7 +205,7 @@ async function assertFeaturedLimit(category, excludeObjectId = null) {
 export async function createEvent(payload, adminId = null) {
   const isFeatured = Boolean(payload.featured);
   if (isFeatured) {
-    await assertFeaturedLimit(payload.category);
+    await assertFeaturedLimit(payload.category, payload.departureCity || payload.city || "");
   }
   const customId = payload.id || `evt-${Date.now()}`;
   const baseSlug = slugify(payload.slug || payload.title) || customId;
@@ -341,7 +355,7 @@ export async function updateEvent(identifier, payload) {
   if (payload.seatsLeft !== undefined) event.seatsLeft = Number(payload.seatsLeft);
   if (payload.featured !== undefined) event.featured = Boolean(payload.featured);
   if (event.featured) {
-    await assertFeaturedLimit(event.category, event._id);
+    await assertFeaturedLimit(event.category, event.city, event._id);
   }
   if (payload.sortOrder !== undefined) event.sortOrder = Number(payload.sortOrder);
   if (payload.duration !== undefined && !hasDurationParts) {
@@ -401,7 +415,7 @@ export async function updateEventFeatured(identifier, featured) {
   const event = await findEventByIdentifier(identifier);
   if (!event) throw new ApiError(404, "Event not found.");
   if (featured && !event.featured) {
-    await assertFeaturedLimit(event.category, event._id);
+    await assertFeaturedLimit(event.category, event.city, event._id);
   }
   event.featured = featured;
   await event.save();
