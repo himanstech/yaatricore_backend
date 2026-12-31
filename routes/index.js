@@ -6,6 +6,7 @@ import { protectAdmin } from "../middleware/auth.js";
 import authRoutes from "./authRoutes.js";
 import adminRoutes from "./adminRoutes.js";
 import eventRoutes from "./eventRoutes.js";
+import hostRoutes from "./hostRoutes.js";
 import cityRoutes from "./cityRoutes.js";
 import bookingRoutes from "./bookingRoutes.js";
 import blogRoutes from "./blogRoutes.js";
@@ -59,6 +60,13 @@ router.get("/docs", (_req, res) => {
         "PUT /api/events/:id (Admin)",
         "PATCH /api/events/:id/status (Admin)",
         "DELETE /api/events/:id (Admin)",
+      ],
+      hosts: [
+        "GET /api/hosts?status=&search=",
+        "GET /api/hosts/:id",
+        "POST /api/hosts (Admin)",
+        "PUT /api/hosts/:id (Admin)",
+        "DELETE /api/hosts/:id (Admin)",
       ],
       bookings: [
         "POST /api/bookings/calculate-price",
@@ -141,6 +149,7 @@ router.get("/docs", (_req, res) => {
 router.use("/auth", authRoutes);
 router.use("/admin", adminRoutes);
 router.use("/events", eventRoutes);
+router.use("/hosts", hostRoutes);
 router.use("/cities", cityRoutes);
 router.use("/bookings", bookingRoutes);
 router.use("/blogs", blogRoutes);

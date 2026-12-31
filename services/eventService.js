@@ -1,4 +1,4 @@
-import { Event } from "../models/index.js";
+import { Event, Host } from "../models/index.js";
 import { EVENT_STATUSES, MAX_FEATURED_PER_CATEGORY } from "../config/constants.js";
 import { ApiError, slugify, getStateForCity, isValidObjectId } from "../utils/helpers.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
@@ -117,6 +117,7 @@ export async function listEvents(query = {}, { isAdmin = false } = {}) {
         { venue: { $regex: q, $options: "i" } },
         { subcategory: { $regex: q, $options: "i" } },
         { category: { $regex: q, $options: "i" } },
+        { hostName: { $regex: q, $options: "i" } },
         { id: { $regex: q, $options: "i" } },
       ],
     };
@@ -202,6 +203,20 @@ async function assertFeaturedLimit(category, city = "", excludeObjectId = null) 
   }
 }
 
+async function resolveHostFields(hostId) {
+  if (!hostId || !String(hostId).trim()) {
+    return { host: null, hostId: "", hostName: "" };
+  }
+  const cleanId = String(hostId).trim();
+  const found = isValidObjectId(cleanId)
+    ? await Host.findById(cleanId)
+    : await Host.findOne({ id: cleanId });
+  if (!found) {
+    throw new ApiError(404, "Selected host not found.");
+  }
+  return { host: found._id, hostId: found.id, hostName: found.name };
+}
+
 export async function createEvent(payload, adminId = null) {
   const isFeatured = Boolean(payload.featured);
   if (isFeatured) {
@@ -232,6 +247,10 @@ export async function createEvent(payload, adminId = null) {
       : durationHours !== null || durationMinutes !== null
       ? formatHoursMinutes(durationHours, durationMinutes) || String(payload.duration || "").trim()
       : String(payload.duration || "").trim();
+
+  const hostFields = payload.hostId
+    ? await resolveHostFields(payload.hostId)
+    : { host: null, hostId: "", hostName: String(payload.hostName || "").trim() };
 
   return Event.create({
     id: customId,
@@ -281,6 +300,7 @@ export async function createEvent(payload, adminId = null) {
     policy: normalizeBulletText(payload.policy),
     featured: Boolean(payload.featured),
     sortOrder: Number(payload.sortOrder || 0),
+    ...hostFields,
     createdBy: adminId,
   });
 }
@@ -376,6 +396,15 @@ export async function updateEvent(identifier, payload) {
     if (payload.coverImagePublicId !== undefined) {
       event.coverImagePublicId = payload.coverImagePublicId;
     }
+  }
+
+  if (payload.hostId !== undefined) {
+    const hostFields = await resolveHostFields(payload.hostId);
+    event.host = hostFields.host;
+    event.hostId = hostFields.hostId;
+    event.hostName = hostFields.hostName;
+  } else if (payload.hostName !== undefined) {
+    event.hostName = String(payload.hostName).trim();
   }
 
   if (payload.galleryImages !== undefined) event.galleryImages = normalizeGallery(payload.galleryImages);

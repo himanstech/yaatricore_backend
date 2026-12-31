@@ -85,6 +85,9 @@ const eventSchema = new mongoose.Schema(
     policy: { type: String, default: "" },
     featured: { type: Boolean, default: false, index: true },
     sortOrder: { type: Number, default: 0 },
+    host: { type: mongoose.Schema.Types.ObjectId, ref: "Host", default: null },
+    hostId: { type: String, default: "", trim: true, index: true },
+    hostName: { type: String, default: "", trim: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
   },
   {

@@ -1,6 +1,7 @@
 export * as authService from "./authService.js";
 export * as adminAuthService from "./adminAuthService.js";
 export * as eventService from "./eventService.js";
+export * as hostService from "./hostService.js";
 export * as cityService from "./cityService.js";
 export * as bookingService from "./bookingService.js";
 export * as blogService from "./blogService.js";
