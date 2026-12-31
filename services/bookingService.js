@@ -28,6 +28,8 @@ export async function previewBookingPrice({ eventId, unitPrice, qty = 1, maleCou
   return calculateBookingPrice({ unitPrice, qty, maleCount, femaleCount, event });
 }
 
+import { isEventPast } from "./eventService.js";
+
 export async function createBooking(payload, user = null) {
   const {
     eventId,
@@ -48,6 +50,11 @@ export async function createBooking(payload, user = null) {
     ? await Event.findById(eventId)
     : await Event.findOne({ id: eventId });
   if (!event) throw new ApiError(404, "Event not found.");
+  if (["Live", "Sold Out"].includes(event.status) && isEventPast(event)) {
+    event.status = "Closed";
+    await event.save();
+    throw new ApiError(400, "This event has already ended and is closed for bookings.");
+  }
   if (event.status !== "Live") {
     throw new ApiError(400, `Event is currently "${event.status}" and not open for bookings.`);
   }
@@ -336,7 +343,7 @@ export async function processBookingRefund(identifier, { amount, refundId, note 
       { new: true }
     );
     if (ev && ev.status === "Sold Out" && ev.seatsLeft > 0) {
-      ev.status = "Live";
+      ev.status = isEventPast(ev) ? "Closed" : "Live";
       await ev.save();
     }
   }
@@ -393,7 +400,15 @@ export async function deleteBooking(identifier) {
   if (!booking) throw new ApiError(404, "Booking not found.");
 
   if (booking.event && !["Refunded", "Cancelled"].includes(booking.status)) {
-    await Event.findByIdAndUpdate(booking.event, { $inc: { seatsLeft: booking.pax } });
+    const ev = await Event.findByIdAndUpdate(
+      booking.event,
+      { $inc: { seatsLeft: booking.pax } },
+      { new: true }
+    );
+    if (ev && ev.status === "Sold Out" && ev.seatsLeft > 0) {
+      ev.status = isEventPast(ev) ? "Closed" : "Live";
+      await ev.save();
+    }
   }
   await booking.deleteOne();
   return booking;

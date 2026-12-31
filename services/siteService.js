@@ -16,6 +16,7 @@ import * as constants from "../config/constants.js";
 import { getDbStatus } from "../config/db.js";
 import { verifyCloudinary } from "../config/cloudinary.js";
 import { getActiveCityConfig } from "./cityService.js";
+import { closePastEvents } from "./eventService.js";
 
 export async function getHealthStatus() {
   const db = getDbStatus();
@@ -53,6 +54,7 @@ export async function getMetaConfig() {
 }
 
 export async function getHomeBundle(city = "Mumbai") {
+  await closePastEvents();
   const [events, testimonials, tabDocs, faqs, blogs] = await Promise.all([
     Event.find({ status: { $in: ["Live", "Sold Out"] } })
       .populate("host", "id name role email phone city bio avatarUrl status")
@@ -139,6 +141,7 @@ export async function listNotificationLogs({ channel, context } = {}) {
 }
 
 export async function getAdminDashboardStats() {
+  await closePastEvents();
   const [
     totalEvents,
     liveEvents,

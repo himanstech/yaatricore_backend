@@ -70,7 +70,37 @@ export async function findEventByIdentifier(identifier) {
   return Event.findOne({ $or: [{ id: identifier }, { slug: identifier }] });
 }
 
+export function getTodayIST() {
+  const istMs = Date.now() + 5.5 * 60 * 60 * 1000;
+  return new Date(istMs).toISOString().slice(0, 10);
+}
+
+export function isEventPast(event) {
+  const end = String(event?.endDate || event?.startDate || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return false;
+  return end < getTodayIST();
+}
+
+export async function closePastEvents() {
+  const today = getTodayIST();
+  const result = await Event.updateMany(
+    {
+      status: { $in: ["Live", "Sold Out"] },
+      $or: [
+        { endDate: { $regex: /^\d{4}-\d{2}-\d{2}$/, $lt: today } },
+        {
+          $or: [{ endDate: "" }, { endDate: null }, { endDate: { $exists: false } }],
+          startDate: { $regex: /^\d{4}-\d{2}-\d{2}$/, $lt: today },
+        },
+      ],
+    },
+    { $set: { status: "Closed" } }
+  );
+  return result?.modifiedCount || 0;
+}
+
 export async function listEvents(query = {}, { isAdmin = false } = {}) {
+  await closePastEvents();
   const {
     category,
     subcategory,
@@ -158,6 +188,10 @@ export async function listEvents(query = {}, { isAdmin = false } = {}) {
 export async function getEventByIdentifier(identifier, { isAdmin = false } = {}) {
   const event = await findEventByIdentifier(identifier);
   if (!event) throw new ApiError(404, "Event not found.");
+  if (["Live", "Sold Out"].includes(event.status) && isEventPast(event)) {
+    event.status = "Closed";
+    await event.save();
+  }
   if (!isAdmin && !["Live", "Sold Out"].includes(event.status)) {
     throw new ApiError(404, "Event not found.");
   }
@@ -379,8 +413,32 @@ export async function updateEvent(identifier, payload) {
   if (payload.price !== undefined) event.price = Number(payload.price);
   if (payload.malePrice !== undefined) event.malePrice = Number(payload.malePrice);
   if (payload.femalePrice !== undefined) event.femalePrice = Number(payload.femalePrice);
-  if (payload.capacity !== undefined) event.capacity = Number(payload.capacity);
-  if (payload.seatsLeft !== undefined) event.seatsLeft = Number(payload.seatsLeft);
+  const oldCapacity = Number(event.capacity || 0);
+  const oldSeatsLeft = Number(event.seatsLeft ?? oldCapacity);
+  if (payload.capacity !== undefined) {
+    event.capacity = Math.max(1, Math.floor(Number(payload.capacity) || 1));
+    if (payload.seatsLeft === undefined || Number(payload.seatsLeft) === oldSeatsLeft) {
+      event.seatsLeft = Math.max(0, oldSeatsLeft + (event.capacity - oldCapacity));
+    }
+  }
+  if (
+    payload.seatsLeft !== undefined &&
+    (payload.capacity === undefined || Number(payload.seatsLeft) !== oldSeatsLeft)
+  ) {
+    event.seatsLeft = Math.max(0, Math.floor(Number(payload.seatsLeft) || 0));
+  }
+  if (event.seatsLeft > event.capacity) {
+    event.seatsLeft = event.capacity;
+  }
+
+  // Automatic status transitions based on date and seat availability
+  if (["Live", "Sold Out"].includes(event.status) && isEventPast(event)) {
+    event.status = "Closed";
+  } else if (event.status === "Sold Out" && event.seatsLeft > 0) {
+    event.status = "Live";
+  } else if (event.status === "Live" && event.seatsLeft === 0) {
+    event.status = "Sold Out";
+  }
   if (payload.featured !== undefined) event.featured = Boolean(payload.featured);
   if (event.featured) {
     await assertFeaturedLimit(event.category, event.city, event._id);
