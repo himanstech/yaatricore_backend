@@ -54,7 +54,9 @@ export async function getMetaConfig() {
 
 export async function getHomeBundle(city = "Mumbai") {
   const [events, testimonials, tabDocs, faqs, blogs] = await Promise.all([
-    Event.find({ status: { $in: ["Live", "Sold Out"] } }).sort({ sortOrder: 1, startDate: 1 }),
+    Event.find({ status: { $in: ["Live", "Sold Out"] } })
+      .populate("host", "id name role email phone city bio avatarUrl status")
+      .sort({ sortOrder: 1, startDate: 1 }),
     Testimonial.find({ status: "Published" }).sort({ order: 1, createdAt: -1 }),
     FaqTab.find().sort({ order: 1, name: 1 }),
     Faq.find({ isActive: true }).sort({ tab: 1, order: 1 }),

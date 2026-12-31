@@ -144,7 +144,11 @@ export async function listEvents(query = {}, { isAdmin = false } = {}) {
   const skip = (pageNum - 1) * limitNum;
 
   const [events, total] = await Promise.all([
-    Event.find(filter).sort(sortObj).skip(skip).limit(limitNum),
+    Event.find(filter)
+      .populate("host", "id name role email phone city bio avatarUrl status")
+      .sort(sortObj)
+      .skip(skip)
+      .limit(limitNum),
     Event.countDocuments(filter),
   ]);
 
@@ -156,6 +160,9 @@ export async function getEventByIdentifier(identifier, { isAdmin = false } = {})
   if (!event) throw new ApiError(404, "Event not found.");
   if (!isAdmin && !["Live", "Sold Out"].includes(event.status)) {
     throw new ApiError(404, "Event not found.");
+  }
+  if (event.host) {
+    await event.populate("host", "id name role email phone city bio avatarUrl status");
   }
   return event;
 }

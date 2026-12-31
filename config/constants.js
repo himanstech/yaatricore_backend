@@ -73,29 +73,29 @@ export const TRIP_STYLES = [
   "Family-Friendly",
 ];
 
-export const POPULAR_SEARCHES = ["Manali", "Group Trips", "Mumbai", "Karaoke", "Food Walk"];
+export const POPULAR_SEARCHES = ["Manali", "Trips", "Mumbai", "Karaoke", "Food Walk"];
 
 export const MOOD_CARDS = [
   {
+    key: "Group Trips",
+    title: "Trips",
+    sub: "Planned escapes & expeditions",
+    img: "https://images.unsplash.com/photo-1626621341517-bbf3d9990a23?auto=format&fit=crop&w=800&q=80",
+    theme: "emerald",
+  },
+  {
     key: "Group Experiences",
-    title: "Group Experiences",
+    title: "Experiences",
     sub: "Join solo or with friends",
     img: "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=800&q=80",
     theme: "blue",
   },
   {
     key: "Things to Do",
-    title: "Things to Do",
-    sub: "Activities for your group",
+    title: "Activities",
+    sub: "Handpicked outings near you",
     img: "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&w=800&q=80",
     theme: "pink",
-  },
-  {
-    key: "Group Trips",
-    title: "Group Trips",
-    sub: "Join planned getaways",
-    img: "https://images.unsplash.com/photo-1626621341517-bbf3d9990a23?auto=format&fit=crop&w=800&q=80",
-    theme: "emerald",
   },
   {
     key: "Custom Trips",
