@@ -42,12 +42,20 @@ export async function createLead(payload) {
       ? payload.tripStyles
       : [];
 
+  const rawDepartureCity = String(payload.departureCity || "").trim();
+  const customDepartureCity = String(payload.customDepartureCity || "").trim();
+  if (rawDepartureCity.toLowerCase() === "other" && !customDepartureCity) {
+    throw new ApiError(400, "Please specify your departure city.");
+  }
+  const departureCity =
+    rawDepartureCity.toLowerCase() === "other" ? customDepartureCity : rawDepartureCity;
+
   const lead = await Lead.create({
     id: leadId,
     fullName,
     email,
     mobile,
-    departureCity: String(payload.departureCity || "").trim(),
+    departureCity,
     destination,
     startDate: payload.startDate || "",
     endDate: payload.endDate || "",
@@ -70,7 +78,7 @@ export async function createLead(payload) {
     `CRM Status: ${lead.crmStatus}\n`,
     "--- TRIP DETAILS ---",
     `Destination: ${lead.destination}`,
-    `Departure City: ${lead.departureCity}`,
+    `Departure City: ${lead.departureCity || "Not specified"}`,
     `Preferred Dates: ${lead.startDate} to ${lead.endDate}`,
     `Travellers: ${lead.travellers}`,
     `Estimated Budget / Person: ${lead.budget}`,
