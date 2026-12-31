@@ -293,6 +293,12 @@ export async function createEvent(payload, adminId = null) {
     ? await resolveHostFields(payload.hostId)
     : { host: null, hostId: "", hostName: String(payload.hostName || "").trim() };
 
+  const startDate = String(payload.startDate || "").trim();
+  const endDate = String(payload.endDate || startDate).trim();
+  if (startDate && endDate && endDate < startDate) {
+    throw new ApiError(400, "End date cannot be before start date.");
+  }
+
   return Event.create({
     id: customId,
     title: payload.title,
@@ -304,8 +310,8 @@ export async function createEvent(payload, adminId = null) {
     departureCity,
     state: getStateForCity(city, payload.state),
     venue: payload.venue || "",
-    startDate: payload.startDate || "",
-    endDate: payload.endDate || payload.startDate || "",
+    startDate,
+    endDate,
     duration: formattedDuration,
     durationDays,
     durationNights,
@@ -359,6 +365,9 @@ export async function updateEvent(identifier, payload) {
     if (payload[f] !== undefined) event[f] = payload[f];
   });
   if (payload.policy !== undefined) event.policy = normalizeBulletText(payload.policy);
+  if (event.startDate && event.endDate && String(event.endDate) < String(event.startDate)) {
+    throw new ApiError(400, "End date cannot be before start date.");
+  }
 
   if (payload.departureCity !== undefined && payload.city === undefined && !event.city) {
     event.city = String(payload.departureCity).trim();
