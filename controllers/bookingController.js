@@ -48,6 +48,23 @@ export const requestCancellation = asyncHandler(async (req, res) => {
   });
 });
 
+export const rejectCancellation = asyncHandler(async (req, res) => {
+  const booking = await bookingService.rejectCancellation(
+    req.params.id,
+    {
+      reason: req.body?.reason || "",
+      note: req.body?.note || "",
+    },
+    req.admin || null
+  );
+  res.json({
+    success: true,
+    message: `Cancellation request ${booking.cancelRequest?.requestId || ""} rejected. Booking ${booking.id} remains ${booking.status}.`,
+    data: booking,
+    cancelRequest: booking.cancelRequest,
+  });
+});
+
 export const withdrawCancellation = asyncHandler(async (req, res) => {
   const booking = await bookingService.withdrawCancellation(req.params.id, {
     user: req.user || null,

@@ -8,11 +8,16 @@ const cancelRequestSchema = new mongoose.Schema(
     details: { type: String, default: "" },
     note: { type: String, default: "" },
     requestedAt: { type: String, default: "" },
+    previousStatus: { type: String, default: "Confirmed" },
     status: {
       type: String,
       enum: ["Pending Review", "Approved & Refunded", "Rejected", "Withdrawn"],
       default: "Pending Review",
     },
+    reviewedAt: { type: String, default: "" },
+    reviewedBy: { type: String, default: "" },
+    rejectionReason: { type: String, default: "" },
+    adminNote: { type: String, default: "" },
   },
   { _id: false }
 );
@@ -72,6 +77,7 @@ const bookingSchema = new mongoose.Schema(
     lastEmailSent: { type: String, default: null },
     lastWhatsappSent: { type: String, default: null },
     cancelRequest: { type: cancelRequestSchema, default: null },
+    cancelRequestHistory: { type: [cancelRequestSchema], default: [] },
     refundDetails: { type: refundDetailsSchema, default: null },
     refunds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Refund" }], default: [] },
   },

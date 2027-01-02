@@ -262,6 +262,23 @@ export async function getBookingByIdentifier(identifier, { user = null, isAdmin 
   return booking;
 }
 
+function upsertCancelRequestHistory(booking, entry) {
+  if (!entry || !entry.requestId) return;
+  const plain = typeof entry.toObject === "function" ? entry.toObject() : { ...entry };
+  const history = Array.isArray(booking.cancelRequestHistory)
+    ? booking.cancelRequestHistory.map((item) =>
+        typeof item.toObject === "function" ? item.toObject() : { ...item }
+      )
+    : [];
+  const idx = history.findIndex((item) => item.requestId === plain.requestId);
+  if (idx >= 0) {
+    history[idx] = { ...history[idx], ...plain };
+  } else {
+    history.unshift(plain);
+  }
+  booking.cancelRequestHistory = history;
+}
+
 export async function requestCancellation(bookingId, { reason, note = "", details = "" }, { user = null, isAdmin = false } = {}) {
   const booking = await findBookingByIdentifier(bookingId);
   if (!booking) throw new ApiError(404, "Booking not found.");
@@ -276,6 +293,16 @@ export async function requestCancellation(bookingId, { reason, note = "", detail
     throw new ApiError(400, "This booking has already been cancelled/refunded.");
   }
 
+  // Preserve any previous request record permanently before creating a new one
+  if (booking.cancelRequest?.requestId) {
+    upsertCancelRequestHistory(booking, booking.cancelRequest);
+  }
+
+  const previousStatus =
+    booking.status === "Cancellation Requested"
+      ? booking.cancelRequest?.previousStatus || (booking.paymentId ? "Paid" : "Confirmed")
+      : booking.status;
+
   const requestId = generateNumericCode("CNL", 5);
   booking.status = "Cancellation Requested";
   booking.cancelRequest = {
@@ -284,8 +311,14 @@ export async function requestCancellation(bookingId, { reason, note = "", detail
     details: details || note,
     note: note || details,
     requestedAt: formatDateLabel(),
+    previousStatus,
     status: "Pending Review",
+    reviewedAt: "",
+    reviewedBy: "",
+    rejectionReason: "",
+    adminNote: "",
   };
+  upsertCancelRequestHistory(booking, booking.cancelRequest);
   await booking.save();
 
   await NotificationLog.create({
@@ -307,6 +340,76 @@ export async function requestCancellation(bookingId, { reason, note = "", detail
   return booking;
 }
 
+export async function rejectCancellation(identifier, { reason = "", note = "" } = {}, admin = null) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+
+  if (["Refunded", "Cancelled"].includes(booking.status)) {
+    throw new ApiError(400, "Cannot reject cancellation for an already refunded or cancelled booking.");
+  }
+
+  const hasPendingRequest =
+    booking.cancelRequest &&
+    (booking.status === "Cancellation Requested" ||
+      booking.cancelRequest.status === "Pending Review");
+
+  if (!hasPendingRequest) {
+    throw new ApiError(400, "No pending cancellation request found for this booking.");
+  }
+
+  const cleanReason = String(reason || note || "").trim();
+  if (!cleanReason) {
+    throw new ApiError(400, "Rejection reason is required.");
+  }
+  const cleanNote = String(note || "").trim();
+  const reviewedAt = formatDateTimeLabel();
+  const reviewedBy = admin?.email || admin?.adminName || "admin";
+
+  const prev = booking.cancelRequest.previousStatus;
+  const restoredStatus = ["Paid", "Confirmed", "Pending"].includes(prev)
+    ? prev
+    : booking.paymentId
+      ? "Paid"
+      : "Confirmed";
+
+  const reqObj =
+    typeof booking.cancelRequest.toObject === "function"
+      ? booking.cancelRequest.toObject()
+      : { ...booking.cancelRequest };
+
+  const rejectedRecord = {
+    ...reqObj,
+    status: "Rejected",
+    rejectionReason: cleanReason,
+    adminNote: cleanNote,
+    reviewedAt,
+    reviewedBy,
+  };
+
+  booking.cancelRequest = rejectedRecord;
+  upsertCancelRequestHistory(booking, rejectedRecord);
+  booking.status = restoredStatus;
+  await booking.save();
+
+  await NotificationLog.create({
+    channel: "email",
+    to: booking.email,
+    from: "noreply@yatracore.in",
+    subject: `Cancellation Request Declined — ${booking.id} (${booking.eventTitle})`,
+    body: `Hi ${booking.customer}, your cancellation request ${rejectedRecord.requestId} for ${booking.eventTitle} (${booking.id}) has been declined.\nReason: ${cleanReason}${cleanNote ? `\nNote: ${cleanNote}` : ""}\nYour booking remains ${restoredStatus}.`,
+    context: "cancel_request",
+    relatedId: booking.id,
+    status: "Logged",
+  });
+
+  const bookingPayload = booking.toJSON();
+  emitAdmin("booking:updated", bookingPayload);
+  if (booking.user) emitUser(booking.user, "booking:updated", bookingPayload);
+  emitDashboardRefresh("booking:cancel_rejected");
+
+  return booking;
+}
+
 export async function withdrawCancellation(identifier, { user = null, isAdmin = false } = {}) {
   const booking = await findBookingByIdentifier(identifier);
   if (!booking) throw new ApiError(404, "Booking not found.");
@@ -317,7 +420,25 @@ export async function withdrawCancellation(identifier, { user = null, isAdmin = 
     if (!isOwner) throw new ApiError(403, "Not authorized to modify this booking.");
   }
 
-  booking.status = "Confirmed";
+  const prev = booking.cancelRequest?.previousStatus;
+  const restoredStatus = ["Paid", "Confirmed", "Pending"].includes(prev)
+    ? prev
+    : "Confirmed";
+
+  if (booking.cancelRequest?.requestId) {
+    const reqObj =
+      typeof booking.cancelRequest.toObject === "function"
+        ? booking.cancelRequest.toObject()
+        : { ...booking.cancelRequest };
+    upsertCancelRequestHistory(booking, {
+      ...reqObj,
+      status: "Withdrawn",
+      reviewedAt: formatDateTimeLabel(),
+      reviewedBy: isAdmin ? "admin" : user?.email || "customer",
+    });
+  }
+
+  booking.status = restoredStatus;
   booking.cancelRequest = null;
   await booking.save();
 
@@ -565,6 +686,10 @@ export async function processBookingRefund(
   if (booking.cancelRequest) {
     booking.cancelRequest.status =
       refundAmount > 0 ? "Approved & Refunded" : "Rejected";
+    booking.cancelRequest.reviewedAt = formatDateTimeLabel();
+    booking.cancelRequest.reviewedBy = initiatedBy;
+    booking.cancelRequest.adminNote = finalNote;
+    upsertCancelRequestHistory(booking, booking.cancelRequest);
   }
   booking.refunds = [...(booking.refunds || []), refundDoc._id];
   booking.refundDetails = {
