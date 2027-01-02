@@ -4,8 +4,14 @@ import { ApiError, slugify, getStateForCity, isValidObjectId } from "../utils/he
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
 import { emitAdmin, emitPublic, emitDashboardRefresh } from "../config/socket.js";
 
-function broadcastEvent(type, event) {
+async function broadcastEvent(type, event) {
   if (!event) return;
+  if (type !== "deleted" && event.host && typeof event.populate === "function") {
+    const isPopulated = typeof event.host === "object" && event.host.name !== undefined;
+    if (!isPopulated) {
+      await event.populate("host", "id name role email phone city bio avatarUrl status");
+    }
+  }
   const payload = typeof event.toJSON === "function" ? event.toJSON() : event;
   const isPublic = ["Live", "Sold Out"].includes(payload.status);
   if (type === "deleted") {
@@ -369,7 +375,7 @@ export async function createEvent(payload, adminId = null) {
     ...hostFields,
     createdBy: adminId,
   });
-  broadcastEvent("created", created);
+  await broadcastEvent("created", created);
   return created;
 }
 
@@ -526,7 +532,7 @@ export async function updateEvent(identifier, payload) {
   if (payload.faqs !== undefined) event.faqs = Array.isArray(payload.faqs) ? payload.faqs : [];
 
   await event.save();
-  broadcastEvent("updated", event);
+  await broadcastEvent("updated", event);
   return event;
 }
 
@@ -541,7 +547,7 @@ export async function updateEventStatus(identifier, status) {
   }
   event.status = status;
   await event.save();
-  broadcastEvent("updated", event);
+  await broadcastEvent("updated", event);
   return event;
 }
 
@@ -556,7 +562,7 @@ export async function updateEventFeatured(identifier, featured) {
   }
   event.featured = featured;
   await event.save();
-  broadcastEvent("updated", event);
+  await broadcastEvent("updated", event);
   return event;
 }
 
@@ -570,6 +576,6 @@ export async function deleteEvent(identifier) {
   }
 
   await event.deleteOne();
-  broadcastEvent("deleted", event);
+  await broadcastEvent("deleted", event);
   return event;
 }

@@ -10,12 +10,20 @@ import {
 } from "../utils/helpers.js";
 import { emitAdmin, emitPublic, emitUser, emitDashboardRefresh } from "../config/socket.js";
 
-function emitEventSeatUpdate(ev) {
+async function emitEventSeatUpdate(ev) {
   if (!ev) return;
+  if (ev.host && typeof ev.populate === "function") {
+    const isPopulated = typeof ev.host === "object" && ev.host.name !== undefined;
+    if (!isPopulated) {
+      await ev.populate("host", "id name role email phone city bio avatarUrl status");
+    }
+  }
   const payload = typeof ev.toJSON === "function" ? ev.toJSON() : ev;
   emitAdmin("event:updated", payload);
   if (["Live", "Sold Out"].includes(payload.status)) {
     emitPublic("event:updated", payload);
+  } else {
+    emitPublic("event:deleted", { id: payload.id, _id: payload._id });
   }
 }
 
@@ -171,7 +179,7 @@ export async function createBooking(payload, user = null) {
   const bookingPayload = booking.toJSON();
   emitAdmin("booking:created", bookingPayload);
   if (booking.user) emitUser(booking.user, "booking:created", bookingPayload);
-  emitEventSeatUpdate(updatedEvent);
+  await emitEventSeatUpdate(updatedEvent);
   emitDashboardRefresh("booking:created");
 
   return { booking, pricing, eventTitle: updatedEvent.title, totalPax };
@@ -373,7 +381,7 @@ export async function processBookingRefund(identifier, { amount, refundId, note 
       ev.status = isEventPast(ev) ? "Closed" : "Live";
       await ev.save();
     }
-    emitEventSeatUpdate(ev);
+    await emitEventSeatUpdate(ev);
   }
 
   await NotificationLog.create({
@@ -449,7 +457,7 @@ export async function deleteBooking(identifier) {
       ev.status = isEventPast(ev) ? "Closed" : "Live";
       await ev.save();
     }
-    emitEventSeatUpdate(ev);
+    await emitEventSeatUpdate(ev);
   }
   await booking.deleteOne();
   emitAdmin("booking:deleted", { id: booking.id, _id: booking._id });
