@@ -8,6 +8,25 @@ import {
   isValidObjectId,
 } from "../utils/helpers.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
+import { emitAdmin, emitPublic, emitDashboardRefresh } from "../config/socket.js";
+
+function broadcastBlog(type, blog) {
+  if (!blog) return;
+  const payload = typeof blog.toJSON === "function" ? blog.toJSON() : blog;
+  const isPub = payload.status === "Published";
+  if (type === "deleted") {
+    emitAdmin("blog:deleted", { id: payload.id, slug: payload.slug });
+    emitPublic("blog:deleted", { id: payload.id, slug: payload.slug });
+  } else if (type === "created") {
+    emitAdmin("blog:created", payload);
+    if (isPub) emitPublic("blog:created", payload);
+  } else {
+    emitAdmin("blog:updated", payload);
+    if (isPub) emitPublic("blog:updated", payload);
+    else emitPublic("blog:deleted", { id: payload.id, slug: payload.slug });
+  }
+  emitDashboardRefresh(`blog:${type}`);
+}
 
 export async function findBlogByIdOrSlug(idOrSlug) {
   if (isValidObjectId(idOrSlug)) {
@@ -120,6 +139,7 @@ export async function createBlog(payload, adminName = "Raghavendra Thakur") {
     seoScore: seo.score,
   });
 
+  broadcastBlog("created", blog);
   return { blog, seo };
 }
 
@@ -182,6 +202,7 @@ export async function updateBlog(idOrSlug, payload) {
   if (!payload.readTime) blog.readTime = seo.readTime;
 
   await blog.save();
+  broadcastBlog("updated", blog);
   return { blog, seo };
 }
 
@@ -193,6 +214,7 @@ export async function updateBlogStatus(idOrSlug, status) {
   if (!blog) throw new ApiError(404, "Blog post not found.");
   blog.status = status;
   await blog.save();
+  broadcastBlog("updated", blog);
   return blog;
 }
 
@@ -202,5 +224,6 @@ export async function deleteBlog(idOrSlug) {
   if (blog.coverImagePublicId) await deleteFromCloudinary(blog.coverImagePublicId);
   if (blog.avatarPublicId) await deleteFromCloudinary(blog.avatarPublicId);
   await blog.deleteOne();
+  broadcastBlog("deleted", blog);
   return blog;
 }

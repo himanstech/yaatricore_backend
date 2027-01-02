@@ -1,6 +1,7 @@
 import { Host, Event } from "../models/index.js";
 import { ApiError, isValidObjectId } from "../utils/helpers.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
+import { emitAdmin, emitPublic } from "../config/socket.js";
 
 export async function findHostByIdentifier(identifier) {
   if (!identifier) return null;
@@ -47,7 +48,7 @@ export async function createHost(payload) {
   if (!name) throw new ApiError(400, "Host name is required.");
 
   const status = ["Active", "Inactive"].includes(payload.status) ? payload.status : "Active";
-  return Host.create({
+  const host = await Host.create({
     id: payload.id || `host-${Date.now()}`,
     name,
     role: String(payload.role || "Trip Host").trim(),
@@ -59,6 +60,8 @@ export async function createHost(payload) {
     avatarPublicId: String(payload.avatarPublicId || "").trim(),
     status,
   });
+  emitAdmin("host:created", host.toJSON());
+  return host;
 }
 
 export async function updateHost(identifier, payload) {
@@ -104,6 +107,19 @@ export async function updateHost(identifier, payload) {
       { $set: { hostName: host.name } }
     );
   }
+  const out = host.toJSON();
+  emitPublic("host:updated", {
+    id: out.id,
+    name: out.name,
+    role: out.role,
+    city: out.city,
+    bio: out.bio,
+    phone: out.phone,
+    email: out.email,
+    avatarUrl: out.avatarUrl,
+    status: out.status,
+  });
+  emitAdmin("host:updated", out);
 
   return host;
 }
@@ -123,5 +139,7 @@ export async function deleteHost(identifier) {
   );
 
   await host.deleteOne();
+  emitAdmin("host:deleted", { id: host.id });
+  emitPublic("host:deleted", { id: host.id });
   return host;
 }

@@ -2,6 +2,25 @@ import { Event, Host } from "../models/index.js";
 import { EVENT_STATUSES, MAX_FEATURED_PER_CATEGORY } from "../config/constants.js";
 import { ApiError, slugify, getStateForCity, isValidObjectId } from "../utils/helpers.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
+import { emitAdmin, emitPublic, emitDashboardRefresh } from "../config/socket.js";
+
+function broadcastEvent(type, event) {
+  if (!event) return;
+  const payload = typeof event.toJSON === "function" ? event.toJSON() : event;
+  const isPublic = ["Live", "Sold Out"].includes(payload.status);
+  if (type === "deleted") {
+    emitAdmin("event:deleted", { id: payload.id, _id: payload._id });
+    emitPublic("event:deleted", { id: payload.id, _id: payload._id });
+  } else if (type === "created") {
+    emitAdmin("event:created", payload);
+    if (isPublic) emitPublic("event:created", payload);
+  } else {
+    emitAdmin("event:updated", payload);
+    if (isPublic) emitPublic("event:updated", payload);
+    else emitPublic("event:deleted", { id: payload.id, _id: payload._id });
+  }
+  emitDashboardRefresh(`event:${type}`);
+}
 
 function normalizeGallery(input) {
   if (!Array.isArray(input)) return [];
@@ -299,7 +318,7 @@ export async function createEvent(payload, adminId = null) {
     throw new ApiError(400, "End date cannot be before start date.");
   }
 
-  return Event.create({
+  const created = await Event.create({
     id: customId,
     title: payload.title,
     slug,
@@ -350,6 +369,8 @@ export async function createEvent(payload, adminId = null) {
     ...hostFields,
     createdBy: adminId,
   });
+  broadcastEvent("created", created);
+  return created;
 }
 
 export async function updateEvent(identifier, payload) {
@@ -498,6 +519,7 @@ export async function updateEvent(identifier, payload) {
   if (payload.faqs !== undefined) event.faqs = Array.isArray(payload.faqs) ? payload.faqs : [];
 
   await event.save();
+  broadcastEvent("updated", event);
   return event;
 }
 
@@ -509,6 +531,7 @@ export async function updateEventStatus(identifier, status) {
   if (!event) throw new ApiError(404, "Event not found.");
   event.status = status;
   await event.save();
+  broadcastEvent("updated", event);
   return event;
 }
 
@@ -523,6 +546,7 @@ export async function updateEventFeatured(identifier, featured) {
   }
   event.featured = featured;
   await event.save();
+  broadcastEvent("updated", event);
   return event;
 }
 
@@ -536,5 +560,6 @@ export async function deleteEvent(identifier) {
   }
 
   await event.deleteOne();
+  broadcastEvent("deleted", event);
   return event;
 }

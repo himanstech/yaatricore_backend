@@ -1,5 +1,6 @@
 import { Faq, FaqTab } from "../models/index.js";
 import { ApiError, isValidObjectId } from "../utils/helpers.js";
+import { emitAdmin, emitPublic } from "../config/socket.js";
 
 export async function findFaqByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
@@ -37,7 +38,10 @@ export async function addFaqTab(name, order) {
   const existing = await FaqTab.findOne({ name: cleanName });
   if (existing) throw new ApiError(409, `FAQ tab "${cleanName}" already exists.`);
   const count = await FaqTab.countDocuments();
-  return FaqTab.create({ name: cleanName, order: Number(order ?? count) });
+  const tab = await FaqTab.create({ name: cleanName, order: Number(order ?? count) });
+  emitAdmin("faqTab:updated", { action: "added", tab: tab.toJSON() });
+  emitPublic("faqTab:updated", { action: "added", tab: tab.toJSON() });
+  return tab;
 }
 
 export async function deleteFaqTab(name, moveTo) {
@@ -51,6 +55,8 @@ export async function deleteFaqTab(name, moveTo) {
   } else {
     await Faq.deleteMany({ tab: name });
   }
+  emitAdmin("faqTab:updated", { action: "deleted", name, moveTo });
+  emitPublic("faqTab:updated", { action: "deleted", name, moveTo });
   return tab;
 }
 
@@ -61,7 +67,7 @@ export async function createFaq({ id, tab = "General", q, a, order, isActive = t
     await FaqTab.create({ name: tab, order: count });
   }
   const faqCount = await Faq.countDocuments({ tab });
-  return Faq.create({
+  const faq = await Faq.create({
     id: id || `faq-${Date.now()}`,
     tab,
     q: String(q).trim(),
@@ -69,6 +75,9 @@ export async function createFaq({ id, tab = "General", q, a, order, isActive = t
     order: Number(order ?? faqCount),
     isActive: Boolean(isActive),
   });
+  emitAdmin("faq:updated", { action: "created", faq: faq.toJSON() });
+  emitPublic("faq:updated", { action: "created", faq: faq.toJSON() });
+  return faq;
 }
 
 export async function updateFaq(identifier, payload) {
@@ -82,6 +91,8 @@ export async function updateFaq(identifier, payload) {
   if (payload.isActive !== undefined) faq.isActive = Boolean(payload.isActive);
 
   await faq.save();
+  emitAdmin("faq:updated", { action: "updated", faq: faq.toJSON() });
+  emitPublic("faq:updated", { action: "updated", faq: faq.toJSON() });
   return faq;
 }
 
@@ -89,5 +100,7 @@ export async function deleteFaq(identifier) {
   const faq = await findFaqByIdentifier(identifier);
   if (!faq) throw new ApiError(404, "FAQ not found.");
   await faq.deleteOne();
+  emitAdmin("faq:updated", { action: "deleted", id: faq.id });
+  emitPublic("faq:updated", { action: "deleted", id: faq.id });
   return faq;
 }

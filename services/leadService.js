@@ -8,6 +8,7 @@ import {
   generateNumericCode,
   isValidObjectId,
 } from "../utils/helpers.js";
+import { emitAdmin, emitDashboardRefresh } from "../config/socket.js";
 
 export async function findLeadByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
@@ -105,6 +106,9 @@ export async function createLead(payload) {
     status: "Logged",
   });
 
+  emitAdmin("lead:created", lead.toJSON());
+  emitDashboardRefresh("lead:created");
+
   return { lead, adminEmail };
 }
 
@@ -154,6 +158,8 @@ export async function updateLeadStatus(identifier, { status, note }, by = "Admin
     lead.notes.push({ text: String(note).trim(), by, createdAt: new Date() });
   }
   await lead.save();
+  emitAdmin("lead:updated", lead.toJSON());
+  emitDashboardRefresh("lead:updated");
   return lead;
 }
 
@@ -177,6 +183,7 @@ export async function messageLead(identifier, { channel = "email", subject = "",
     status: "Logged",
   });
 
+  emitAdmin("lead:updated", lead.toJSON());
   return { lead, sentAt: stamp };
 }
 
@@ -184,5 +191,7 @@ export async function deleteLead(identifier) {
   const lead = await findLeadByIdentifier(identifier);
   if (!lead) throw new ApiError(404, "Lead not found.");
   await lead.deleteOne();
+  emitAdmin("lead:deleted", { id: lead.id });
+  emitDashboardRefresh("lead:deleted");
   return lead;
 }

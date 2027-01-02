@@ -1,6 +1,7 @@
 import { Testimonial, Event } from "../models/index.js";
 import { ApiError, getInitials, isValidObjectId } from "../utils/helpers.js";
 import { deleteFromCloudinary } from "../utils/cloudinary.js";
+import { emitAdmin, emitPublic, emitDashboardRefresh } from "../config/socket.js";
 
 export async function findTestimonialByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
@@ -40,7 +41,7 @@ export async function createTestimonial(payload) {
       : await Event.findOne({ id: payload.eventId });
   }
 
-  return Testimonial.create({
+  const item = await Testimonial.create({
     id: payload.id || `tst-${Date.now()}`,
     quote: String(payload.quote).trim(),
     customerName,
@@ -57,6 +58,11 @@ export async function createTestimonial(payload) {
     status: payload.status || "Published",
     order: Number(payload.order || 0),
   });
+  const out = item.toJSON();
+  emitAdmin("testimonial:created", out);
+  if (out.status === "Published") emitPublic("testimonial:created", out);
+  emitDashboardRefresh("testimonial:created");
+  return item;
 }
 
 export async function updateTestimonial(identifier, payload) {
@@ -100,6 +106,11 @@ export async function updateTestimonial(identifier, payload) {
   }
 
   await item.save();
+  const out = item.toJSON();
+  emitAdmin("testimonial:updated", out);
+  if (out.status === "Published") emitPublic("testimonial:updated", out);
+  else emitPublic("testimonial:deleted", { id: out.id });
+  emitDashboardRefresh("testimonial:updated");
   return item;
 }
 
@@ -108,5 +119,8 @@ export async function deleteTestimonial(identifier) {
   if (!item) throw new ApiError(404, "Testimonial not found.");
   if (item.avatarPublicId) await deleteFromCloudinary(item.avatarPublicId);
   await item.deleteOne();
+  emitAdmin("testimonial:deleted", { id: item.id });
+  emitPublic("testimonial:deleted", { id: item.id });
+  emitDashboardRefresh("testimonial:deleted");
   return item;
 }

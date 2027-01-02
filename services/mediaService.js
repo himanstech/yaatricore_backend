@@ -5,10 +5,11 @@ import {
   uploadUrlToCloudinary,
   deleteFromCloudinary,
 } from "../utils/cloudinary.js";
+import { emitAdmin } from "../config/socket.js";
 
 export async function uploadAndSaveImage(file, { folder = "media", label, tags = [], adminId = null } = {}) {
   const uploaded = await uploadBufferToCloudinary(file.buffer, { folder, tags });
-  return Media.create({
+  const doc = await Media.create({
     id: generateId("m"),
     label: label || file.originalname.replace(/\.[^.]+$/, ""),
     url: uploaded.url,
@@ -22,6 +23,8 @@ export async function uploadAndSaveImage(file, { folder = "media", label, tags =
     tags,
     uploadedBy: adminId,
   });
+  emitAdmin("media:created", doc.toJSON());
+  return doc;
 }
 
 export async function uploadAndSaveMultipleImages(files, { folder = "events", adminId = null } = {}) {
@@ -35,7 +38,7 @@ export async function mirrorUrlAndSaveImage({ url, folder = "media", label = "Up
     folder,
     tags: Array.isArray(tags) ? tags : [],
   });
-  return Media.create({
+  const doc = await Media.create({
     id: generateId("m"),
     label,
     url: uploaded.url,
@@ -49,11 +52,14 @@ export async function mirrorUrlAndSaveImage({ url, folder = "media", label = "Up
     tags: Array.isArray(tags) ? tags : [],
     uploadedBy: adminId,
   });
+  emitAdmin("media:created", doc.toJSON());
+  return doc;
 }
 
 export async function deleteByPublicId(publicId) {
   const result = await deleteFromCloudinary(publicId);
-  await Media.deleteOne({ publicId });
+  const removed = await Media.findOneAndDelete({ publicId });
+  emitAdmin("media:deleted", { id: removed?.id || null, publicId });
   return result;
 }
 
@@ -83,5 +89,6 @@ export async function deleteMediaById(identifier) {
   if (!item) throw new ApiError(404, "Media item not found.");
   if (item.publicId) await deleteFromCloudinary(item.publicId);
   await item.deleteOne();
+  emitAdmin("media:deleted", { id: item.id, publicId: item.publicId });
   return item;
 }

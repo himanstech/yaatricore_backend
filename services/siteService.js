@@ -15,6 +15,7 @@ import {
 import * as constants from "../config/constants.js";
 import { getDbStatus } from "../config/db.js";
 import { verifyCloudinary } from "../config/cloudinary.js";
+import { emitAdmin, emitDashboardRefresh } from "../config/socket.js";
 import { getActiveCityConfig } from "./cityService.js";
 import { closePastEvents } from "./eventService.js";
 
@@ -99,11 +100,14 @@ export async function getHomeBundle(city = "Mumbai") {
 }
 
 export async function subscribeNewsletter(email, city = "Mumbai") {
-  return NewsletterSubscriber.findOneAndUpdate(
+  const sub = await NewsletterSubscriber.findOneAndUpdate(
     { email },
     { email, city, status: "Subscribed", subscribedAt: new Date(), unsubscribedAt: null },
     { upsert: true, new: true }
   );
+  emitAdmin("newsletter:subscribed", sub.toJSON());
+  emitDashboardRefresh("newsletter:subscribed");
+  return sub;
 }
 
 export async function unsubscribeNewsletter(email) {

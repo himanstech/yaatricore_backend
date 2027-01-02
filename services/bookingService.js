@@ -8,6 +8,16 @@ import {
   generateNumericCode,
   isValidObjectId,
 } from "../utils/helpers.js";
+import { emitAdmin, emitPublic, emitUser, emitDashboardRefresh } from "../config/socket.js";
+
+function emitEventSeatUpdate(ev) {
+  if (!ev) return;
+  const payload = typeof ev.toJSON === "function" ? ev.toJSON() : ev;
+  emitAdmin("event:updated", payload);
+  if (["Live", "Sold Out"].includes(payload.status)) {
+    emitPublic("event:updated", payload);
+  }
+}
 
 export async function findBookingByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
@@ -158,6 +168,12 @@ export async function createBooking(payload, user = null) {
     status: "Logged",
   });
 
+  const bookingPayload = booking.toJSON();
+  emitAdmin("booking:created", bookingPayload);
+  if (booking.user) emitUser(booking.user, "booking:created", bookingPayload);
+  emitEventSeatUpdate(updatedEvent);
+  emitDashboardRefresh("booking:created");
+
   return { booking, pricing, eventTitle: updatedEvent.title, totalPax };
 }
 
@@ -229,6 +245,11 @@ export async function requestCancellation(bookingId, { reason, note = "", detail
     status: "Logged",
   });
 
+  const bookingPayload = booking.toJSON();
+  emitAdmin("booking:updated", bookingPayload);
+  if (booking.user) emitUser(booking.user, "booking:updated", bookingPayload);
+  emitDashboardRefresh("booking:cancel_request");
+
   return booking;
 }
 
@@ -245,6 +266,12 @@ export async function withdrawCancellation(identifier, { user = null, isAdmin = 
   booking.status = "Confirmed";
   booking.cancelRequest = null;
   await booking.save();
+
+  const bookingPayload = booking.toJSON();
+  emitAdmin("booking:updated", bookingPayload);
+  if (booking.user) emitUser(booking.user, "booking:updated", bookingPayload);
+  emitDashboardRefresh("booking:cancel_withdrawn");
+
   return booking;
 }
 
@@ -346,6 +373,7 @@ export async function processBookingRefund(identifier, { amount, refundId, note 
       ev.status = isEventPast(ev) ? "Closed" : "Live";
       await ev.save();
     }
+    emitEventSeatUpdate(ev);
   }
 
   await NotificationLog.create({
@@ -359,6 +387,11 @@ export async function processBookingRefund(identifier, { amount, refundId, note 
     status: "Logged",
   });
 
+  const bookingPayload = booking.toJSON();
+  emitAdmin("booking:updated", bookingPayload);
+  if (booking.user) emitUser(booking.user, "booking:updated", bookingPayload);
+  emitDashboardRefresh("booking:refunded");
+
   return { booking, refundAmount };
 }
 
@@ -367,6 +400,12 @@ export async function updateBookingStatus(identifier, status) {
   if (!booking) throw new ApiError(404, "Booking not found.");
   booking.status = status;
   await booking.save();
+
+  const bookingPayload = booking.toJSON();
+  emitAdmin("booking:updated", bookingPayload);
+  if (booking.user) emitUser(booking.user, "booking:updated", bookingPayload);
+  emitDashboardRefresh("booking:status");
+
   return booking;
 }
 
@@ -390,6 +429,7 @@ export async function bulkMessageBookings({ bookingIds, channel = "email", subje
         status: "Logged",
       }))
     );
+    emitAdmin("booking:messaged", { bookingIds, channel, sentAt: stamp, field });
   }
 
   return { sentAt: stamp, count: targets.length };
@@ -409,7 +449,11 @@ export async function deleteBooking(identifier) {
       ev.status = isEventPast(ev) ? "Closed" : "Live";
       await ev.save();
     }
+    emitEventSeatUpdate(ev);
   }
   await booking.deleteOne();
+  emitAdmin("booking:deleted", { id: booking.id, _id: booking._id });
+  if (booking.user) emitUser(booking.user, "booking:deleted", { id: booking.id, _id: booking._id });
+  emitDashboardRefresh("booking:deleted");
   return booking;
 }

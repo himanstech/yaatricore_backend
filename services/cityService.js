@@ -1,6 +1,7 @@
 import { City, Event } from "../models/index.js";
 import * as constants from "../config/constants.js";
 import { ApiError, isValidObjectId } from "../utils/helpers.js";
+import { emitAdmin, emitPublic } from "../config/socket.js";
 
 function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -53,12 +54,15 @@ export async function createCity(payload) {
       ? Number(payload.sortOrder) || 0
       : (maxSortDoc?.sortOrder ?? -1) + 1;
 
-  return City.create({
+  const created = await City.create({
     name,
     state: state || constants.CITY_TO_STATE[name] || "",
     active: payload.active !== undefined ? Boolean(payload.active) : true,
     sortOrder,
   });
+  emitAdmin("city:created", created.toJSON());
+  if (created.active) emitPublic("city:created", created.toJSON());
+  return created;
 }
 
 export async function updateCity(id, payload) {
@@ -82,6 +86,9 @@ export async function updateCity(id, payload) {
   if (payload.sortOrder !== undefined) city.sortOrder = Number(payload.sortOrder) || 0;
 
   await city.save();
+  const payloadOut = city.toJSON();
+  emitAdmin("city:updated", payloadOut);
+  emitPublic("city:updated", payloadOut);
   return city;
 }
 
@@ -104,5 +111,7 @@ export async function deleteCity(id) {
   }
 
   await city.deleteOne();
+  emitAdmin("city:deleted", { id: String(city._id), name: city.name });
+  emitPublic("city:deleted", { id: String(city._id), name: city.name });
   return city;
 }

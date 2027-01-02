@@ -6,6 +6,7 @@ import {
   generateNumericCode,
   isValidObjectId,
 } from "../utils/helpers.js";
+import { emitAdmin, emitUser, emitDashboardRefresh } from "../config/socket.js";
 
 export async function findTicketByIdentifier(identifier) {
   if (isValidObjectId(identifier)) {
@@ -55,6 +56,11 @@ export async function createSupportTicket(payload, { user = null, admin = null }
     relatedId: ticket.id,
     status: "Logged",
   });
+
+  const ticketPayload = ticket.toJSON();
+  emitAdmin("support:created", ticketPayload);
+  if (ticket.user) emitUser(ticket.user, "support:created", ticketPayload);
+  emitDashboardRefresh("support:created");
 
   return ticket;
 }
@@ -107,6 +113,10 @@ export async function updateSupportTicketStatus(identifier, { status, adminReply
   }
   if (adminReply !== undefined) ticket.adminReply = String(adminReply);
   await ticket.save();
+  const ticketPayload = ticket.toJSON();
+  emitAdmin("support:updated", ticketPayload);
+  if (ticket.user) emitUser(ticket.user, "support:updated", ticketPayload);
+  emitDashboardRefresh("support:updated");
   return ticket;
 }
 
@@ -114,5 +124,8 @@ export async function deleteSupportTicket(identifier) {
   const ticket = await findTicketByIdentifier(identifier);
   if (!ticket) throw new ApiError(404, "Support ticket not found.");
   await ticket.deleteOne();
+  emitAdmin("support:deleted", { id: ticket.id });
+  if (ticket.user) emitUser(ticket.user, "support:deleted", { id: ticket.id });
+  emitDashboardRefresh("support:deleted");
   return ticket;
 }
