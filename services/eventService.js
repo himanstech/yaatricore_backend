@@ -484,6 +484,8 @@ export async function updateEvent(identifier, payload) {
   // Automatic status transitions based on date and seat availability
   if (["Live", "Sold Out"].includes(event.status) && isEventPast(event)) {
     event.status = "Closed";
+  } else if (event.status === "Closed" && !isEventPast(event) && (event.endDate || event.startDate)) {
+    event.status = event.seatsLeft > 0 ? "Live" : "Sold Out";
   } else if (event.status === "Sold Out" && event.seatsLeft > 0) {
     event.status = "Live";
   } else if (event.status === "Live" && event.seatsLeft === 0) {
