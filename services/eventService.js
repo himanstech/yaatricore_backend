@@ -376,6 +376,13 @@ export async function createEvent(payload, adminId = null) {
 export async function updateEvent(identifier, payload) {
   const event = await findEventByIdentifier(identifier);
   if (!event) throw new ApiError(404, "Event not found.");
+  if (
+    event.status === "Closed" &&
+    payload.status !== undefined &&
+    payload.status !== "Closed"
+  ) {
+    throw new ApiError(400, "Closed events are locked and their status cannot be changed.");
+  }
 
   const scalarFields = [
     "title", "description", "category", "subcategory", "city", "departureCity", "state", "venue",
@@ -529,6 +536,9 @@ export async function updateEventStatus(identifier, status) {
   }
   const event = await findEventByIdentifier(identifier);
   if (!event) throw new ApiError(404, "Event not found.");
+  if (event.status === "Closed" && status !== "Closed") {
+    throw new ApiError(400, "Closed events are locked and their status cannot be changed.");
+  }
   event.status = status;
   await event.save();
   broadcastEvent("updated", event);
