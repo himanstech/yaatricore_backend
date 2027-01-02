@@ -16,6 +16,7 @@ router.get("/", protectAdmin, bookingCtrl.listBookingsAdmin);
 router.get("/:id", optionalUser, optionalAdmin, bookingCtrl.getBooking);
 router.post("/:id/cancel-request", optionalUser, optionalAdmin, bookingCtrl.requestCancellation);
 router.delete("/:id/cancel-request", optionalUser, optionalAdmin, bookingCtrl.withdrawCancellation);
+router.get("/:id/refund-preview", optionalUser, optionalAdmin, bookingCtrl.getRefundPreview);
 router.post("/:id/refund", protectAdmin, bookingCtrl.processRefund);
 router.patch("/:id/status", protectAdmin, bookingCtrl.updateBookingStatus);
 router.delete("/:id", protectAdmin, bookingCtrl.deletePendingBooking);

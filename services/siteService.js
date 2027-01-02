@@ -51,6 +51,7 @@ export async function getMetaConfig() {
     leadStatuses: constants.LEAD_STATUSES,
     supportTypes: constants.SUPPORT_TYPES,
     supportStatuses: constants.SUPPORT_STATUSES,
+    refundPolicy: constants.REFUND_POLICY,
   };
 }
 

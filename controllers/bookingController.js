@@ -92,15 +92,33 @@ export const exportBookingsCsv = asyncHandler(async (req, res) => {
   res.send([header, ...rows].join("\n"));
 });
 
+export const getRefundPreview = asyncHandler(async (req, res) => {
+  const preview = await bookingService.getRefundPreview(req.params.id, {
+    user: req.user || null,
+    isAdmin: Boolean(req.admin),
+  });
+  res.json({ success: true, data: preview });
+});
+
 export const processRefund = asyncHandler(async (req, res) => {
-  const { booking, refundAmount } = await bookingService.processBookingRefund(
-    req.params.id,
-    req.body
-  );
+  const { booking, refund, refundAmount, razorpayRefundId, policyTier, percentage } =
+    await bookingService.processBookingRefund(req.params.id, {
+      ...req.body,
+      initiatedBy: req.admin?.email || "admin",
+    });
   res.json({
     success: true,
-    message: `₹${refundAmount.toLocaleString("en-IN")} refunded to ${booking.customer} (${booking.id}).`,
+    message:
+      refundAmount > 0
+        ? `₹${refundAmount.toLocaleString("en-IN")} (${percentage}%) refunded to ${booking.customer} (${booking.id})${razorpayRefundId ? ` via Razorpay (${razorpayRefundId})` : ""}.`
+        : `Booking ${booking.id} cancelled under ${policyTier} (₹0 refundable).`,
     data: booking,
+    refund: refund?.toJSON ? refund.toJSON() : {
+      refundAmount,
+      razorpayRefundId,
+      policyTier,
+      percentage,
+    },
   });
 });
 

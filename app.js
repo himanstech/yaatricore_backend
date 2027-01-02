@@ -27,7 +27,7 @@ app.use(
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-razorpay-signature"],
   })
 );
 
@@ -54,7 +54,16 @@ app.use("/api/auth/forgot-password", authLimiter);
 app.use("/api/admin/auth/login", authLimiter);
 app.use("/api/admin/auth/forgot-password", authLimiter);
 
-app.use(express.json({ limit: "5mb" }));
+app.use(
+  express.json({
+    limit: "5mb",
+    verify: (req, _res, buf) => {
+      if (req.originalUrl && req.originalUrl.startsWith("/api/payments/webhook")) {
+        req.rawBody = buf;
+      }
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: "5mb" }));
 app.use(morgan(env.isProd ? "combined" : "dev"));
 

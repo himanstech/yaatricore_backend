@@ -4,6 +4,8 @@ export { Event } from "./Event.js";
 export { Host } from "./Host.js";
 export { City } from "./City.js";
 export { Booking } from "./Booking.js";
+export { Payment } from "./Payment.js";
+export { Refund } from "./Refund.js";
 export { Blog } from "./Blog.js";
 export { FaqTab } from "./FaqTab.js";
 export { Faq } from "./Faq.js";

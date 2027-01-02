@@ -145,6 +145,49 @@ export const LEAD_STATUSES = ["New", "Contacted", "In Progress", "Quoted", "Book
 export const SUPPORT_TYPES = ["Complaint", "Suggestion"];
 export const SUPPORT_STATUSES = ["Open", "In Progress", "Resolved"];
 
+export const REFUND_POLICY = {
+  currency: "INR",
+  timelineText: "5–7 business days",
+  gateway: "Razorpay",
+  tiers: [
+    {
+      id: "full",
+      minDaysBefore: 7,
+      maxDaysBefore: null,
+      percentage: 100,
+      label: "7+ days before event",
+      description: "Full 100% refund back to your original payment method via Razorpay.",
+    },
+    {
+      id: "partial",
+      minDaysBefore: 3,
+      maxDaysBefore: 6,
+      percentage: 50,
+      label: "3–6 days before event",
+      description: "50% refund of the booking total. Remaining 50% covers reserved logistics.",
+    },
+    {
+      id: "none",
+      minDaysBefore: 0,
+      maxDaysBefore: 2,
+      percentage: 0,
+      label: "Less than 3 days before event",
+      description: "Non-refundable window due to finalized vendor and seat commitments.",
+    },
+  ],
+  organiserCancellation: {
+    percentage: 100,
+    label: "Cancelled by YatraCore / Weather",
+    description: "100% full refund initiated automatically via Razorpay within 24 hours.",
+  },
+  notes: [
+    "Refunds are always returned to the original payment method used on Razorpay (UPI, Card, Netbanking, or Wallet).",
+    "Standard bank settlement takes 5–7 business days after Razorpay processes the refund.",
+    "Some trips or experiences may specify custom event-specific terms on their detail page; in case of conflict, the stricter or event-specific note applies upon admin review.",
+    "You can track your live Refund ID (rfnd_...) directly inside My Bookings once approved.",
+  ],
+};
+
 export const SITE_INFO = {
   brandName: "YatraCore",
   tagline: "Trips, Experiences & More",

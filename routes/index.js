@@ -9,6 +9,7 @@ import eventRoutes from "./eventRoutes.js";
 import hostRoutes from "./hostRoutes.js";
 import cityRoutes from "./cityRoutes.js";
 import bookingRoutes from "./bookingRoutes.js";
+import paymentRoutes from "./paymentRoutes.js";
 import blogRoutes from "./blogRoutes.js";
 import faqRoutes from "./faqRoutes.js";
 import testimonialRoutes from "./testimonialRoutes.js";
@@ -73,15 +74,27 @@ router.get("/docs", (_req, res) => {
         "POST /api/bookings",
         "GET /api/bookings/my?tab=upcoming|past|cancelled (User)",
         "GET /api/bookings/:id",
+        "GET /api/bookings/:id/refund-preview (Owner or Admin)",
         "POST /api/bookings/cancel-request",
         "POST /api/bookings/:id/cancel-request",
         "DELETE /api/bookings/:id/cancel-request",
         "GET /api/bookings?status=&eventId=&search= (Admin)",
         "GET /api/bookings/export/csv (Admin)",
-        "POST /api/bookings/:id/refund (Admin)",
+        "POST /api/bookings/:id/refund (Admin — executes Razorpay refund)",
         "PATCH /api/bookings/:id/status (Admin)",
         "POST /api/bookings/bulk-message (Admin)",
         "DELETE /api/bookings/:id (Admin)",
+      ],
+      payments: [
+        "GET /api/payments/config (Public — keyId & enabled status)",
+        "GET /api/payments/refund-policy (Public — tiered refund rules)",
+        "POST /api/payments/create-order (Create Razorpay order + Payment doc)",
+        "POST /api/payments/verify (Verify HMAC signature, update Payment & create Booking)",
+        "POST /api/payments/webhook (Razorpay webhook — HMAC verified)",
+        "GET /api/payments (Admin — list Payment collection records)",
+        "GET /api/payments/refunds (Admin — list Refund collection records)",
+        "GET /api/payments/:paymentId (Admin — live Razorpay payment lookup)",
+        "GET /api/payments/refunds/:refundId (Admin — live Razorpay refund lookup)",
       ],
       blogs: [
         "GET /api/blogs?category=&city=&status=&featured=&tag=&search=",
@@ -152,6 +165,7 @@ router.use("/events", eventRoutes);
 router.use("/hosts", hostRoutes);
 router.use("/cities", cityRoutes);
 router.use("/bookings", bookingRoutes);
+router.use("/payments", paymentRoutes);
 router.use("/blogs", blogRoutes);
 router.use("/faqs", faqRoutes);
 router.use("/testimonials", testimonialRoutes);

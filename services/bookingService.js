@@ -1,14 +1,17 @@
-import { Booking, Event, NotificationLog } from "../models/index.js";
+import { Booking, Event, NotificationLog, Payment, Refund } from "../models/index.js";
 import {
   ApiError,
   calculateBookingPrice,
   getStateForCity,
   formatDateLabel,
   formatDateTimeLabel,
+  generateId,
   generateNumericCode,
   isValidObjectId,
 } from "../utils/helpers.js";
 import { emitAdmin, emitPublic, emitUser, emitDashboardRefresh } from "../config/socket.js";
+import { isRazorpayConfigured } from "../config/razorpay.js";
+import { calculateRefundEligibility, initiateRazorpayRefund } from "./paymentService.js";
 
 async function emitEventSeatUpdate(ev) {
   if (!ev) return;
@@ -57,8 +60,11 @@ export async function createBooking(payload, user = null) {
     femaleCount = 0,
     method = "Razorpay · UPI",
     paymentId,
+    paymentDocId = null,
     razorpayOrderId = "",
     razorpaySignature = "",
+    razorpayPaymentStatus = "",
+    currency = "INR",
     status,
   } = payload;
 
@@ -135,6 +141,8 @@ export async function createBooking(payload, user = null) {
       ? "Paid"
       : "Confirmed";
 
+  const finalPaymentId = paymentId || `pay_${Date.now().toString(36).toUpperCase()}`;
+
   const booking = await Booking.create({
     id: bookingId,
     event: updatedEvent._id,
@@ -156,14 +164,52 @@ export async function createBooking(payload, user = null) {
     gstAmount: pricing.gstAmount,
     roundOff: pricing.roundOff,
     totalAmount: pricing.totalAmount,
-    paymentId: paymentId || `pay_${Date.now().toString(36).toUpperCase()}`,
+    payment: paymentDocId || null,
+    paymentId: finalPaymentId,
     razorpayOrderId,
     razorpaySignature,
+    razorpayPaymentStatus: razorpayPaymentStatus || (paymentId ? "captured" : ""),
+    currency,
     method,
     status: bookingStatus,
     date: new Date().toISOString().slice(0, 10),
     lastEmailSent: formatDateTimeLabel(),
   });
+
+  // Ensure every booking (including manual/direct bookings) has a Payment record
+  if (!paymentDocId) {
+    const manualPayment = await Payment.create({
+      id: generateId("PAY"),
+      booking: booking._id,
+      bookingId: booking.id,
+      event: updatedEvent._id,
+      eventId: updatedEvent.id,
+      eventTitle: updatedEvent.title,
+      user: user?._id || null,
+      customer: customerName,
+      email: customerEmail,
+      phone: customerPhone,
+      pax: totalPax,
+      maleCount: Number(maleCount || 0),
+      femaleCount: Number(femaleCount || 0),
+      baseAmount: pricing.baseAmount,
+      platformFee: pricing.platformFee,
+      gstOnFee: pricing.gstOnFee,
+      gstAmount: pricing.gstAmount,
+      roundOff: pricing.roundOff,
+      amount: pricing.totalAmount,
+      amountPaise: Math.round(Number(pricing.totalAmount) * 100),
+      currency,
+      provider: razorpayOrderId ? "razorpay" : "manual",
+      razorpayOrderId,
+      razorpayPaymentId: finalPaymentId,
+      method,
+      status: bookingStatus === "Pending" ? "created" : "captured",
+      capturedAt: bookingStatus === "Pending" ? null : new Date(),
+    });
+    booking.payment = manualPayment._id;
+    await booking.save();
+  }
 
   await NotificationLog.create({
     channel: "email",
@@ -352,22 +398,185 @@ export async function getBookingsForExport({ status, eventId } = {}) {
   return Booking.find(filter).sort({ createdAt: -1 });
 }
 
-export async function processBookingRefund(identifier, { amount, refundId, note } = {}) {
+export async function getRefundPreview(identifier, { user = null, isAdmin = false } = {}) {
+  const booking = await findBookingByIdentifier(identifier);
+  if (!booking) throw new ApiError(404, "Booking not found.");
+
+  if (!isAdmin) {
+    const isOwner =
+      user && ((booking.user && booking.user.equals(user._id)) || booking.email === user.email);
+    if (!isOwner) throw new ApiError(403, "Not authorized to view this booking.");
+  }
+
+  const event = booking.event
+    ? await Event.findById(booking.event)
+    : await Event.findOne({ id: booking.eventId });
+
+  return calculateRefundEligibility(booking, event);
+}
+
+export async function processBookingRefund(
+  identifier,
+  { amount, refundId, note, speed = "normal", usePolicy = false, mode = "", initiatedBy = "admin" } = {}
+) {
   const booking = await findBookingByIdentifier(identifier);
   if (!booking) throw new ApiError(404, "Booking not found.");
   if (booking.status === "Refunded") {
     throw new ApiError(400, "This booking has already been refunded.");
   }
 
-  const refundAmount = Number(amount ?? booking.totalAmount);
-  booking.status = "Refunded";
-  booking.eventCancelled = true;
-  if (booking.cancelRequest) booking.cancelRequest.status = "Approved & Refunded";
-  booking.refundDetails = {
-    refundId: refundId || `rfnd_${Date.now().toString(36).toUpperCase()}`,
+  const event = booking.event
+    ? await Event.findById(booking.event)
+    : await Event.findOne({ id: booking.eventId });
+  const eligibility = calculateRefundEligibility(booking, event);
+
+  const requestedAmount = usePolicy
+    ? eligibility.refundAmount
+    : amount !== undefined && amount !== null && amount !== ""
+      ? Number(amount)
+      : Number(booking.totalAmount);
+
+  if (Number.isNaN(requestedAmount) || requestedAmount < 0) {
+    throw new ApiError(400, "Refund amount must be a valid non-negative number.");
+  }
+  if (requestedAmount > Number(booking.totalAmount)) {
+    throw new ApiError(
+      400,
+      `Refund amount (₹${requestedAmount}) cannot exceed total paid (₹${booking.totalAmount}).`
+    );
+  }
+
+  const refundAmount = Math.round(requestedAmount);
+  const percentage =
+    Number(booking.totalAmount) > 0
+      ? Math.round((refundAmount / Number(booking.totalAmount)) * 100)
+      : 0;
+  const refundMode = ["policy", "full", "custom", "webhook"].includes(mode)
+    ? mode
+    : usePolicy
+      ? "policy"
+      : percentage === 100
+        ? "full"
+        : "custom";
+  const policyTier =
+    refundMode === "full" || percentage === 100
+      ? "Full Refund (100%)"
+      : refundMode === "policy"
+        ? eligibility.policyTier
+        : `Custom / Partial Refund (${percentage}%)`;
+  const refundSpeed = speed === "optimum" ? "optimum" : "normal";
+
+  let finalRefundId = refundId || "";
+  let razorpayRefundId = "";
+  let refundStatus = "processed";
+  let provider = "manual";
+  let speedProcessed = "";
+  let gatewayPayload = null;
+  let noteSuffix = "";
+
+  // Execute a real Razorpay API refund for Razorpay-captured bookings when refundAmount > 0
+  if (refundAmount > 0 && booking.razorpayOrderId && booking.paymentId && isRazorpayConfigured()) {
+    const rzpRefund = await initiateRazorpayRefund({
+      paymentId: booking.paymentId,
+      amountInr: refundAmount,
+      speed: refundSpeed,
+      notes: {
+        bookingId: booking.id,
+        eventTitle: String(booking.eventTitle || "").slice(0, 80),
+        policyTier,
+        reason: String(note || policyTier).slice(0, 120),
+      },
+    });
+    finalRefundId = rzpRefund.id;
+    razorpayRefundId = rzpRefund.id;
+    refundStatus = rzpRefund.status || "processed";
+    provider = "razorpay";
+    speedProcessed = rzpRefund.speed_processed || "";
+    gatewayPayload = rzpRefund;
+    booking.razorpayPaymentStatus = refundAmount >= booking.totalAmount ? "refunded" : "partially_refunded";
+  } else if (refundAmount > 0) {
+    finalRefundId = finalRefundId || `rfnd_manual_${Date.now().toString(36).toUpperCase()}`;
+    provider = "manual";
+    noteSuffix = booking.razorpayOrderId
+      ? " (Recorded manually — Razorpay not configured)"
+      : " (Manual refund — legacy payment outside Razorpay)";
+  } else {
+    finalRefundId = generateId("NORFND");
+    provider = "none";
+    refundStatus = "not_applicable";
+  }
+
+  const finalNote = `${note || (refundAmount > 0 ? "Refund approved by admin" : "Cancelled under non-refundable policy window")}${noteSuffix}`;
+
+  // Create dedicated Refund record in `refunds` collection
+  const refundDoc = await Refund.create({
+    id: finalRefundId,
+    booking: booking._id,
+    bookingId: booking.id,
+    payment: booking.payment || null,
+    paymentId: booking.paymentId || "",
+    razorpayOrderId: booking.razorpayOrderId || "",
+    razorpayRefundId,
+    event: booking.event || null,
+    eventId: booking.eventId,
+    eventTitle: booking.eventTitle,
+    user: booking.user || null,
+    customer: booking.customer,
+    email: booking.email,
+    provider,
+    totalPaid: booking.totalAmount,
     amount: refundAmount,
+    amountPaise: Math.round(refundAmount * 100),
+    currency: booking.currency || "INR",
+    percentage,
+    cancellationFee: Math.max(0, Number(booking.totalAmount) - refundAmount),
+    policyTier,
+    daysUntilEvent: eligibility.daysUntilEvent,
+    mode: refundMode,
+    speedRequested: refundSpeed,
+    speedProcessed,
+    status: refundStatus,
+    note: finalNote,
+    cancelRequestId: booking.cancelRequest?.requestId || "",
+    initiatedBy,
+    gatewayPayload,
+    processedAt: refundStatus === "processed" ? new Date() : null,
+  });
+
+  // Update linked Payment record if present
+  if (booking.payment || booking.razorpayOrderId || booking.paymentId) {
+    const paymentFilter = booking.payment
+      ? { _id: booking.payment }
+      : booking.razorpayOrderId
+        ? { razorpayOrderId: booking.razorpayOrderId }
+        : { razorpayPaymentId: booking.paymentId };
+    if (refundAmount > 0) {
+      await Payment.findOneAndUpdate(paymentFilter, {
+        $inc: { amountRefunded: refundAmount },
+        $set: {
+          status: refundAmount >= booking.totalAmount ? "refunded" : "partially_refunded",
+        },
+      });
+    }
+  }
+
+  booking.status = refundAmount > 0 ? "Refunded" : "Cancelled";
+  booking.eventCancelled = true;
+  if (booking.cancelRequest) {
+    booking.cancelRequest.status =
+      refundAmount > 0 ? "Approved & Refunded" : "Rejected";
+  }
+  booking.refunds = [...(booking.refunds || []), refundDoc._id];
+  booking.refundDetails = {
+    refundId: refundAmount > 0 ? finalRefundId : "NO_REFUND",
+    razorpayRefundId,
+    amount: refundAmount,
+    percentage,
+    policyTier,
+    speed: refundSpeed,
+    status: refundStatus,
     refundedAt: new Date(),
-    note: note || "Refund approved by admin",
+    note: finalNote,
   };
   await booking.save();
 
@@ -388,8 +597,14 @@ export async function processBookingRefund(identifier, { amount, refundId, note 
     channel: "email",
     to: booking.email,
     from: "noreply@yatracore.in",
-    subject: `Refund Processed for ${booking.id} (${booking.eventTitle})`,
-    body: `₹${refundAmount.toLocaleString("en-IN")} has been refunded to your original payment method. Refund ID: ${booking.refundDetails.refundId}.`,
+    subject:
+      refundAmount > 0
+        ? `Refund Processed for ${booking.id} (${booking.eventTitle})`
+        : `Booking Cancelled for ${booking.id} (${booking.eventTitle})`,
+    body:
+      refundAmount > 0
+        ? `₹${refundAmount.toLocaleString("en-IN")} (${percentage}% — ${policyTier}) has been refunded to your original payment method${razorpayRefundId ? " via Razorpay" : ""}. Refund ID: ${finalRefundId}.`
+        : `Your booking ${booking.id} has been cancelled under the "${policyTier}" policy window (₹0 refundable).`,
     context: "refund",
     relatedId: booking.id,
     status: "Logged",
@@ -400,7 +615,7 @@ export async function processBookingRefund(identifier, { amount, refundId, note 
   if (booking.user) emitUser(booking.user, "booking:updated", bookingPayload);
   emitDashboardRefresh("booking:refunded");
 
-  return { booking, refundAmount };
+  return { booking, refund: refundDoc, refundAmount, razorpayRefundId, policyTier, percentage };
 }
 
 export async function updateBookingStatus(identifier, status) {

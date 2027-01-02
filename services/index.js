@@ -4,6 +4,7 @@ export * as eventService from "./eventService.js";
 export * as hostService from "./hostService.js";
 export * as cityService from "./cityService.js";
 export * as bookingService from "./bookingService.js";
+export * as paymentService from "./paymentService.js";
 export * as blogService from "./blogService.js";
 export * as faqService from "./faqService.js";
 export * as testimonialService from "./testimonialService.js";

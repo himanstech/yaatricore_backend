@@ -20,7 +20,12 @@ const cancelRequestSchema = new mongoose.Schema(
 const refundDetailsSchema = new mongoose.Schema(
   {
     refundId: { type: String, default: "" },
+    razorpayRefundId: { type: String, default: "" },
     amount: { type: Number, default: 0 },
+    percentage: { type: Number, default: 100 },
+    policyTier: { type: String, default: "" },
+    speed: { type: String, enum: ["normal", "optimum"], default: "normal" },
+    status: { type: String, default: "processed" },
     refundedAt: { type: Date, default: null },
     note: { type: String, default: "" },
   },
@@ -49,10 +54,13 @@ const bookingSchema = new mongoose.Schema(
     gstAmount: { type: Number, default: 0, min: 0 },
     roundOff: { type: Number, default: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
+    payment: { type: mongoose.Schema.Types.ObjectId, ref: "Payment", default: null, index: true },
     paymentId: { type: String, default: "", index: true },
-    razorpayOrderId: { type: String, default: "" },
+    razorpayOrderId: { type: String, default: "", index: true },
     razorpaySignature: { type: String, default: "" },
-    method: { type: String, default: "UPI · GPay" },
+    razorpayPaymentStatus: { type: String, default: "" },
+    currency: { type: String, default: "INR" },
+    method: { type: String, default: "Razorpay · UPI" },
     status: {
       type: String,
       enum: BOOKING_STATUSES,
@@ -65,6 +73,7 @@ const bookingSchema = new mongoose.Schema(
     lastWhatsappSent: { type: String, default: null },
     cancelRequest: { type: cancelRequestSchema, default: null },
     refundDetails: { type: refundDetailsSchema, default: null },
+    refunds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Refund" }], default: [] },
   },
   {
     timestamps: true,
@@ -73,6 +82,7 @@ const bookingSchema = new mongoose.Schema(
       virtuals: true,
       versionKey: false,
       transform: (_doc, ret) => {
+        delete ret.razorpaySignature;
         ret.totalAmt = ret.totalAmount;
         ret.contact = {
           mobile: ret.phone,

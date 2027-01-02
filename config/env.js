@@ -27,6 +27,11 @@ export const env = {
     adminExpiresIn: process.env.ADMIN_JWT_EXPIRES_IN || "1d",
   },
   corsOrigins: parseOrigins(process.env.CORS_ORIGINS),
+  razorpay: {
+    keyId: process.env.RAZORPAY_KEY_ID || "",
+    keySecret: process.env.RAZORPAY_KEY_SECRET || "",
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
+  },
   defaults: {
     adminEmail: (process.env.DEFAULT_ADMIN_EMAIL || "").toLowerCase(),
     adminPassword: process.env.DEFAULT_ADMIN_PASSWORD || "",
