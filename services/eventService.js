@@ -382,12 +382,19 @@ export async function createEvent(payload, adminId = null) {
 export async function updateEvent(identifier, payload) {
   const event = await findEventByIdentifier(identifier);
   if (!event) throw new ApiError(404, "Event not found.");
+
+  const nextStart = String(payload.startDate ?? event.startDate ?? "").trim().slice(0, 10);
+  const nextEnd = String(payload.endDate ?? event.endDate ?? nextStart).trim().slice(0, 10);
+  const willBePast = /^\d{4}-\d{2}-\d{2}$/.test(nextEnd) && nextEnd < getTodayIST();
+  const wasClosed = event.status === "Closed";
+
   if (
-    event.status === "Closed" &&
+    wasClosed &&
+    willBePast &&
     payload.status !== undefined &&
     payload.status !== "Closed"
   ) {
-    throw new ApiError(400, "Closed events are locked and their status cannot be changed.");
+    throw new ApiError(400, "Closed events are locked and their status cannot be changed. Move the date to the future to reopen.");
   }
 
   const scalarFields = [
